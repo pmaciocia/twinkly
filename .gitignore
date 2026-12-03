@@ -8,3 +8,6 @@ wheels/
 
 # Virtual environments
 .venv
+
+# Local device address (written by the web UI)
+device_config.json

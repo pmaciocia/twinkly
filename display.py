@@ -1,108 +1,79 @@
-from colorist import ColorRGB
-import os
+"""Pygame preview: a Sink that plays a movie in a window, looping until closed.
+
+Shows the layout from the front (x across, y up) with proportions kept.
+Controls: + / - zoom, arrow keys pan, Esc or closing the window quits.
+"""
+
 import pygame as pg
 
+from layout import Layout
+from movie import Movie
+
+BACKGROUND = (30, 30, 50)
+UNLIT = (20, 20, 20)
 
 
-def display_tree(layout, gen, fps=100):
-    pg.init()
-    window_w, window_h = 512, 512
-    bg = (30,30,50)
+class PygamePreview:
+    def __init__(self, layout: Layout, size=512, led_radius=6):
+        self.layout = layout
+        self.size = size
+        self.led_radius = led_radius
 
-    window = pg.display.set_mode((window_w, window_h))
-    pg.display.set_caption("Twinkly Visualiser")
-    window.fill(bg)
+    def play(self, movie: Movie):
+        if movie.leds != len(self.layout):
+            raise ValueError(f"Movie has {movie.leds} LEDs but the layout has {len(self.layout)}")
+        pg.init()
+        try:
+            self._loop(movie)
+        finally:
+            pg.quit()
 
-    min_x, max_x = min(c['x'] for c in layout), max(c['x'] for c in layout)
-    min_y, max_y = min(c['y'] for c in layout), max(c['y'] for c in layout)
+    def _loop(self, movie):
+        window = pg.display.set_mode((self.size, self.size))
+        pg.display.set_caption("Twinkly Visualiser")
+        font = pg.font.SysFont("Arial", 16)
+        clock = pg.time.Clock()
 
-    dx = max_x - min_x or 1
-    dy = max_y - min_y or 1
+        pad = self.led_radius * 3  # so LEDs near the edges aren't clipped
+        surface = pg.Surface((self.size + pad * 2, self.size + pad * 2))
+        rect = surface.get_rect(center=window.get_rect().center)
+        zoom = 1.0
 
-    for c in layout:
-        c['x'] = ((c['x'] - min_x) / dx)
-        c['y'] = ((c['y'] - min_y) / dy)
+        pos = self.layout.normalised()  # -0.5..0.5 on the longest side
+        centres = [(int(pad + (x + 0.5) * self.size), int(pad + (0.5 - y) * self.size)) for x, y, _ in pos]
+        colours = movie.display_rgb()
 
-    # visual parameters
-    led_radius = 6
-    pad = led_radius * 3  # padding so LEDs near edges do not get clipped
+        frame = 0
+        running = True
+        while running:
+            surface.fill(BACKGROUND)
+            for centre, rgb in zip(centres, colours[frame % movie.frames]):
+                colour = tuple(int(c) for c in rgb)
+                pg.draw.circle(surface, colour if any(colour) else UNLIT, centre, self.led_radius)
 
-    # create a drawing surface that includes padding around the normalized coordinates
-    surf_w = window_w + pad * 2
-    surf_h = window_h + pad * 2
-    surface = pg.Surface((surf_w, surf_h))
-
-    # initial view transform
-    zoom = 1.0
-
-    rect = surface.get_rect(center=window.get_rect().center)
-    font = pg.font.SysFont("Arial", 16)
-    
-
-    clock = pg.time.Clock()
-    frame_count = 0
-
-
-    running = True
-    sw = (surf_w - pad * 2)
-    sh = (surf_h - pad * 2)
-    while running:
-        running, zoom = check_events(rect, zoom)
-        for frame in gen:
-            surface.fill(bg)
-
-            # draw LEDs with padding offset so the full circle can be visible at edges
-            for x in range(len(layout)):
-                c = layout[x]
-                _, r, g, b = frame[x]
-
-                cx = int(pad + c['x'] * sw)
-                cy = int(pad + (1 - c['y']) * sh)
-
-                # draw background halo for better visibility when colors are dark
-                if (r, g, b) == (0, 0, 0):
-                    color = (20, 20, 20)
-                else:
-                    color = (r, g, b)
-
-                pg.draw.circle(surface, color, (cx, cy), led_radius)
-
-            # scale the surface according to current zoom and blit using the rect for panning
-            scaled_size = (max(1, int(surf_w * zoom)), max(1, int(surf_h * zoom)))
-            scaled_win = pg.transform.scale(surface, scaled_size)
-
-            # preserve the current center when zooming
-            prev_center = rect.center
-            rect = scaled_win.get_rect()
-            rect.center = prev_center
-
-            window.fill(bg)
-            window.blit(scaled_win, rect)
-            count_surface = font.render(f"Frame: {frame_count}", True, (200,200,200))
-            frame_count += 1
-            window.blit(count_surface, (0, 0))
+            scaled = pg.transform.scale(surface, (max(1, int(surface.get_width() * zoom)),
+                                                  max(1, int(surface.get_height() * zoom))))
+            rect = scaled.get_rect(center=rect.center)
+            window.fill(BACKGROUND)
+            window.blit(scaled, rect)
+            window.blit(font.render(f"Frame: {frame % movie.frames + 1} / {movie.frames}", True, (200, 200, 200)), (0, 0))
             pg.display.flip()
 
-            running, zoom = check_events(rect, zoom)
-            clock.tick(fps)
+            running, zoom = _handle_events(rect, zoom)
+            clock.tick(movie.fps)
+            frame += 1
 
-            if not running:
-                break
 
-def check_events(rect, zoom):
+def _handle_events(rect, zoom):
     running = True
     for e in pg.event.get():
         if e.type == pg.QUIT or (e.type == pg.KEYUP and e.key == pg.K_ESCAPE):
-            print("Exiting...")
             running = False
         elif e.type == pg.KEYUP:
-                    # zoom in/out with + and -
-            if e.key == pg.K_EQUALS or e.key == pg.K_PLUS:
+            if e.key in (pg.K_EQUALS, pg.K_PLUS):
                 zoom *= 1.1
-            elif e.key == pg.K_MINUS or e.key == pg.K_UNDERSCORE:
+            elif e.key in (pg.K_MINUS, pg.K_UNDERSCORE):
                 zoom *= 0.9
-
-                    # panning with arrow keys
             elif e.key == pg.K_LEFT:
                 rect.x += 20
             elif e.key == pg.K_RIGHT:
@@ -111,20 +82,4 @@ def check_events(rect, zoom):
                 rect.y += 20
             elif e.key == pg.K_DOWN:
                 rect.y -= 20
-    return (running, zoom)
-
-
-def print_tree(frame):
-    os.system('clear')
-    for y in range(25):
-        row = ""
-        for x in range(10):
-            _, r, g, b = frame[x]
-            if (r, g, b) == (0, 0, 0):
-                row += ". "
-                continue
-            else:
-                color = ColorRGB(r, g, b)
-                row += f"{color}# {color.OFF}"
-        print(row)
-    print("\n")
+    return running, zoom

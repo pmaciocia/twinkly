@@ -1,0 +1,442 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Twinkly Scenes</title>
+<style>
+  :root {
+    --bg: #10131c; --panel: #181c28; --line: #2a3042; --text: #e4e7ef; --muted: #8b92a8;
+    --accent: #e8b04a; --ok: #5fc48a; --err: #ef6b6b;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 14px/1.4 system-ui, -apple-system, sans-serif; background: var(--bg); color: var(--text); }
+  header { display: flex; align-items: center; gap: 16px; padding: 10px 18px; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+  header h1 { font-size: 17px; margin: 0 12px 0 0; }
+  main { display: grid; grid-template-columns: 380px 1fr; height: calc(100vh - 54px); }
+  aside { border-right: 1px solid var(--line); overflow-y: auto; padding: 14px; display: flex; flex-direction: column; gap: 14px; }
+  section { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 12px; }
+  section h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 0 0 10px; display: flex; justify-content: space-between; align-items: center; }
+  label { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin: 6px 0; color: var(--muted); }
+  label > span { flex: 1; }
+  input, select, button { font: inherit; color: var(--text); background: #0f121a; border: 1px solid var(--line); border-radius: 5px; padding: 5px 8px; }
+  input[type=number] { width: 90px; }
+  input[type=text] { min-width: 0; }
+  input[type=color] { padding: 0 2px; width: 50px; height: 28px; }
+  input[type=range] { padding: 0; }
+  button { cursor: pointer; background: #252b3b; }
+  button:hover { border-color: var(--muted); }
+  button.primary { background: var(--accent); color: #1a1406; border-color: var(--accent); font-weight: 600; }
+  button.small { padding: 2px 8px; font-size: 12px; }
+  button:disabled { opacity: .5; cursor: default; }
+  .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .layer { border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; margin-bottom: 8px; background: #141824; }
+  .layer .head { display: flex; gap: 6px; align-items: center; }
+  .layer .head select { flex: 1; }
+  .layer .desc { color: var(--muted); font-size: 12px; margin: 4px 0; }
+  .stage { position: relative; display: flex; flex-direction: column; min-width: 0; }
+  canvas { flex: 1; width: 100%; min-height: 0; background: radial-gradient(ellipse at 50% 70%, #1a2033 0%, #0a0c12 80%); cursor: grab; }
+  canvas:active { cursor: grabbing; }
+  .controls { display: flex; gap: 10px; align-items: center; padding: 10px 14px; border-top: 1px solid var(--line); flex-wrap: wrap; }
+  .controls input[type=range] { flex: 1; min-width: 150px; }
+  .muted { color: var(--muted); }
+  #status { margin-left: auto; font-size: 13px; }
+  #status.ok { color: var(--ok); } #status.err { color: var(--err); }
+  .scene-item { display: flex; justify-content: space-between; align-items: center; padding: 4px 0; border-bottom: 1px solid var(--line); }
+  .scene-item:last-child { border-bottom: 0; }
+  .scene-item a { color: var(--text); cursor: pointer; text-decoration: none; }
+  .scene-item a:hover { color: var(--accent); }
+  .overlay { position: absolute; top: 10px; left: 14px; color: var(--muted); font-size: 12px; pointer-events: none; }
+  .ip { width: 130px; } .hw { width: 150px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>🎄 Twinkly Scenes</h1>
+  <div class="row">
+    <span class="muted">Device</span>
+    <input id="ip" class="ip" type="text" placeholder="IP address">
+    <input id="hw" class="hw" type="text" placeholder="MAC address">
+    <button id="saveDevice">Save</button>
+    <button id="discover">Discover</button>
+    <button id="info">Status</button>
+    <button id="off">Lights off</button>
+  </div>
+  <div id="status"></div>
+</header>
+
+<main>
+  <aside>
+    <section>
+      <h2>Scene <button class="small" id="addLayer">+ Layer</button></h2>
+      <div id="layers"></div>
+      <label><span>Combine layers</span>
+        <select id="combine"><option value="max">Blend (brightest)</option><option value="sequence">Play in sequence</option></select>
+      </label>
+      <label><span>Brightness</span><input id="brightness" type="range" min="0.05" max="1" step="0.05" value="1"></label>
+      <label><span>FPS</span><input id="fps" type="number" min="1" max="250" value="50"></label>
+      <div class="row" style="margin-top:10px">
+        <button class="primary" id="render">Render preview</button>
+      </div>
+    </section>
+
+    <section>
+      <h2>Upload to device</h2>
+      <label><span>Movie name</span><input id="movieName" type="text" value="scene" maxlength="32"></label>
+      <div class="row" style="margin-top:8px">
+        <button class="primary" id="upload" disabled>Upload preview</button>
+        <span class="muted" id="uploadHint">Render a preview first</span>
+      </div>
+    </section>
+
+    <section>
+      <h2>Saved scenes <button class="small" id="saveScene">Save current</button></h2>
+      <div id="scenes" class="muted">None yet</div>
+    </section>
+
+    <section>
+      <h2>LED layout</h2>
+      <label><span>Source</span>
+        <select id="layoutSource"><option value="tree">Random tree</option><option value="device">From device</option></select>
+      </label>
+      <div id="treeOpts">
+        <label><span>LEDs</span><input id="leds" type="number" min="1" max="2000" value="250"></label>
+        <label><span>Seed</span><input id="seed" type="number" value="1"></label>
+      </div>
+      <div class="row" style="margin-top:8px"><button id="loadLayout">Load layout</button><span class="muted" id="layoutInfo"></span></div>
+    </section>
+  </aside>
+
+  <div class="stage">
+    <div class="overlay" id="overlay">Drag to rotate · scroll to zoom</div>
+    <canvas id="canvas"></canvas>
+    <div class="controls">
+      <button id="play">⏸</button>
+      <input id="scrub" type="range" min="0" max="0" value="0">
+      <span id="frameLabel" class="muted">0 / 0</span>
+      <label style="margin:0"><input id="spin" type="checkbox" checked> <span>Auto-rotate</span></label>
+    </div>
+  </div>
+</main>
+
+<script>
+const $ = (id) => document.getElementById(id);
+let effects = {};
+let frameLimits = { default: 600, max: 5000 };  // replaced by the server's values
+let layout = [];          // [{x,y,z}] normalised
+let movie = null;         // {data: Uint8Array of [r,g,b] per LED per frame, frames, leds, id}
+let playing = true, frame = 0, lastTick = 0;
+let view = { yaw: 0.6, pitch: 0.25, zoom: 1.6 };
+
+// ---------- helpers ----------
+function status(msg, kind = '') {
+  const el = $('status');
+  el.textContent = msg; el.className = kind;
+}
+
+async function api(path, opts = {}) {
+  const res = await fetch(path, {
+    headers: opts.body ? { 'Content-Type': 'application/json' } : {},
+    ...opts,
+    body: opts.body ? JSON.stringify(opts.body) : undefined,
+  });
+  if (!res.ok) {
+    let msg = res.statusText;
+    try { msg = (await res.json()).detail || msg; } catch {}
+    throw new Error(typeof msg === 'string' ? msg : JSON.stringify(msg));
+  }
+  return res;
+}
+
+async function busy(btn, label, fn) {
+  const old = btn.textContent;
+  btn.disabled = true; btn.textContent = label;
+  try { return await fn(); }
+  catch (e) { status(e.message, 'err'); }
+  finally { btn.disabled = false; btn.textContent = old; }
+}
+
+// ---------- scene editor ----------
+function defaultParams(key) {
+  return Object.fromEntries(effects[key].params.map(p => [p.name, p.default]));
+}
+
+function addLayer(layer) {
+  const key = layer?.effect || Object.keys(effects)[0];
+  const state = { effect: key, frames: layer?.frames ?? frameLimits.default, params: { ...defaultParams(key), ...(layer?.params || {}) } };
+  const el = document.createElement('div');
+  el.className = 'layer';
+  el._state = state;
+  $('layers').appendChild(el);
+  drawLayer(el);
+}
+
+function drawLayer(el) {
+  const s = el._state, eff = effects[s.effect];
+  el.innerHTML = '';
+  const head = document.createElement('div'); head.className = 'head';
+  const sel = document.createElement('select');
+  for (const [k, e] of Object.entries(effects)) sel.add(new Option(e.label, k, false, k === s.effect));
+  sel.onchange = () => { s.effect = sel.value; s.params = defaultParams(sel.value); drawLayer(el); };
+  const rm = document.createElement('button'); rm.className = 'small'; rm.textContent = '✕'; rm.title = 'Remove layer';
+  rm.onclick = () => el.remove();
+  head.append(sel, rm);
+  const desc = document.createElement('div'); desc.className = 'desc'; desc.textContent = eff.description;
+  el.append(head, desc);
+
+  el.append(field({ name: 'frames', label: 'Max frames', type: 'int', min: 1, max: frameLimits.max }, s.frames, v => s.frames = v));
+  for (const p of eff.params) el.append(field(p, s.params[p.name], v => s.params[p.name] = v));
+}
+
+function field(p, value, onChange) {
+  const label = document.createElement('label');
+  label.title = p.help || '';
+  const span = document.createElement('span'); span.textContent = p.label;
+  let input;
+  if (p.type === 'select') {
+    input = document.createElement('select');
+    for (const o of p.options) input.add(new Option(o, o, false, o === value));
+    input.onchange = () => onChange(input.value);
+  } else {
+    input = document.createElement('input');
+    input.type = p.type === 'color' ? 'color' : 'number';
+    if (p.min !== undefined) input.min = p.min;
+    if (p.max !== undefined) input.max = p.max;
+    input.step = p.step ?? (p.type === 'int' ? 1 : 'any');
+    input.value = value;
+    input.oninput = () => onChange(p.type === 'color' ? input.value : Number(input.value));
+  }
+  label.append(span, input);
+  return label;
+}
+
+function currentScene() {
+  return {
+    layers: [...$('layers').children].map(el => el._state),
+    combine: $('combine').value,
+    brightness: Number($('brightness').value),
+    fps: Number($('fps').value),
+  };
+}
+
+function loadScene(saved) {
+  $('layers').innerHTML = '';
+  saved.scene.layers.forEach(addLayer);
+  $('combine').value = saved.scene.combine || 'max';
+  $('brightness').value = saved.scene.brightness ?? 1;
+  $('fps').value = saved.scene.fps || 50;
+  $('movieName').value = saved.name;
+}
+
+// ---------- rendering & upload ----------
+async function renderPreview() {
+  status('Rendering…');
+  const res = await api('/api/preview', { method: 'POST', body: currentScene() });
+  const data = new Uint8Array(await res.arrayBuffer());
+  movie = {
+    data, id: res.headers.get('X-Movie-Id'),
+    frames: Number(res.headers.get('X-Frames')), leds: Number(res.headers.get('X-Leds')),
+  };
+  frame = 0; needsDraw = true;
+  $('scrub').max = movie.frames - 1;
+  $('upload').disabled = false;
+  const secs = (movie.frames / Number($('fps').value)).toFixed(1);
+  $('uploadHint').textContent = `${movie.frames} frames · ${movie.leds} LEDs · ${secs}s`;
+  status(`Rendered ${movie.frames} frames`, 'ok');
+}
+
+async function uploadMovie() {
+  if (!movie) return;
+  status('Uploading to device…');
+  const res = await api('/api/upload', { method: 'POST', body: {
+    movie_id: movie.id, name: $('movieName').value || 'scene', fps: Number($('fps').value),
+  }});
+  const r = await res.json();
+  status(`Uploaded "${$('movieName').value}" (${r.frames} frames) and playing`, 'ok');
+}
+
+// ---------- saved scenes ----------
+async function refreshScenes() {
+  const list = await (await api('/api/scenes')).json();
+  const box = $('scenes');
+  if (!list.length) { box.textContent = 'None yet'; box.className = 'muted'; return; }
+  box.className = ''; box.innerHTML = '';
+  for (const s of list) {
+    const row = document.createElement('div'); row.className = 'scene-item';
+    const a = document.createElement('a'); a.textContent = s.name;
+    a.onclick = () => { loadScene(s); status(`Loaded "${s.name}"`, 'ok'); };
+    const del = document.createElement('button'); del.className = 'small'; del.textContent = 'Delete';
+    del.onclick = async () => { await api(`/api/scenes/${encodeURIComponent(s.name)}`, { method: 'DELETE' }); refreshScenes(); };
+    row.append(a, del); box.append(row);
+  }
+}
+
+// ---------- layout ----------
+function showTreeOpts() { $('treeOpts').style.display = $('layoutSource').value === 'tree' ? '' : 'none'; }
+
+function setLayout(coords, source) {
+  layout = coords;  // the server sends them normalised
+  needsDraw = true;
+  $('layoutInfo').textContent = `${coords.length} LEDs (${source})`;
+  $('layoutSource').value = source;
+  showTreeOpts();
+}
+
+async function loadLayout() {
+  const body = { source: $('layoutSource').value, leds: Number($('leds').value), seed: Number($('seed').value) };
+  const r = await (await api('/api/layout', { method: 'POST', body })).json();
+  setLayout(r.coordinates, r.source);
+  movie = null; $('upload').disabled = true; $('uploadHint').textContent = 'Layout changed, render again';
+  status(`Loaded ${r.coordinates.length} LED layout`, 'ok');
+}
+
+// ---------- canvas ----------
+const canvas = $('canvas'), ctx = canvas.getContext('2d');
+const spinEl = $('spin'), fpsEl = $('fps'), scrubEl = $('scrub'), frameLabelEl = $('frameLabel');
+let needsDraw = true, shownFrame = -1;
+let proj = null, projKey = '';   // cached screen positions + depth order for the current view
+
+function resize() {
+  const dpr = window.devicePixelRatio || 1;
+  canvas.width = canvas.clientWidth * dpr;
+  canvas.height = canvas.clientHeight * dpr;
+  needsDraw = true;
+}
+window.addEventListener('resize', resize);
+
+let drag = null;
+canvas.addEventListener('pointerdown', e => { drag = { x: e.clientX, y: e.clientY }; canvas.setPointerCapture(e.pointerId); });
+canvas.addEventListener('pointerup', () => drag = null);
+canvas.addEventListener('pointermove', e => {
+  if (!drag) return;
+  view.yaw += (e.clientX - drag.x) * 0.01;
+  view.pitch = Math.max(-1.4, Math.min(1.4, view.pitch + (e.clientY - drag.y) * 0.01));
+  drag = { x: e.clientX, y: e.clientY };
+  needsDraw = true;
+});
+canvas.addEventListener('wheel', e => {
+  e.preventDefault();
+  view.zoom = Math.max(0.3, Math.min(5, view.zoom * (e.deltaY < 0 ? 1.1 : 0.9)));
+  needsDraw = true;
+}, { passive: false });
+
+function project() {
+  const W = canvas.width, H = canvas.height;
+  const key = `${view.yaw},${view.pitch},${view.zoom},${W},${H},${layout.length}`;
+  if (proj && key === projKey) return proj;
+  const n = layout.length, scale = Math.min(W, H) * 0.8 * view.zoom;
+  const cy = Math.cos(view.yaw), sy = Math.sin(view.yaw), cp = Math.cos(view.pitch), sp = Math.sin(view.pitch);
+  const sx = new Float32Array(n), syy = new Float32Array(n), z = new Float32Array(n);
+  layout.forEach((p, i) => {
+    const x1 = p.x * cy - p.z * sy, z1 = p.x * sy + p.z * cy;
+    sx[i] = W / 2 + x1 * scale;
+    syy[i] = H / 2 - (p.y * cp - z1 * sp) * scale;
+    z[i] = p.y * sp + z1 * cp;
+  });
+  const order = Uint32Array.from({ length: n }, (_, i) => i).sort((a, b) => z[a] - z[b]);
+  projKey = key;
+  return proj = { sx, sy: syy, z, order };
+}
+
+function draw(f) {
+  const W = canvas.width, H = canvas.height, dpr = window.devicePixelRatio || 1;
+  const { sx, sy, z, order } = project();
+  const data = movie?.data, base = movie ? f * movie.leds * 3 : 0;
+  const rad = Math.max(2, 4 * dpr * Math.sqrt(view.zoom));
+  ctx.globalCompositeOperation = 'source-over';
+  ctx.globalAlpha = 1;
+  ctx.clearRect(0, 0, W, H);
+  ctx.globalCompositeOperation = 'lighter';
+  const dot = (x, y, r) => { ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fill(); };
+
+  for (const i of order) {
+    const depth = 0.65 + 0.35 * (z[i] + 0.5);
+    let r = 0, g = 0, b = 0;
+    if (data && i < movie.leds) {
+      const o = base + i * 3;
+      r = data[o]; g = data[o + 1]; b = data[o + 2];
+    }
+    if (r + g + b === 0) {
+      ctx.globalAlpha = 0.35 * depth;
+      ctx.fillStyle = '#5a5f6e';
+      dot(sx[i], sy[i], rad * 0.5);
+      continue;
+    }
+    // cheap glow: two translucent halos under a solid core
+    ctx.fillStyle = `rgb(${r},${g},${b})`;
+    ctx.globalAlpha = 0.12 * depth; dot(sx[i], sy[i], rad * 3.5);
+    ctx.globalAlpha = 0.25 * depth; dot(sx[i], sy[i], rad * 2);
+    ctx.globalAlpha = 1; dot(sx[i], sy[i], rad);
+  }
+}
+
+function tick(t) {
+  const dt = (t - (lastTick || t)) / 1000;
+  lastTick = t;
+  if (spinEl.checked && !drag) { view.yaw += dt * 0.3; needsDraw = true; }
+  if (movie && playing) frame = (frame + dt * (Number(fpsEl.value) || 50)) % movie.frames;
+  const f = movie ? Math.floor(frame) : 0;
+  if (f !== shownFrame) {
+    shownFrame = f; needsDraw = true;
+    if (movie) { scrubEl.value = f; frameLabelEl.textContent = `${f + 1} / ${movie.frames}`; }
+  }
+  if (needsDraw) { draw(f); needsDraw = false; }
+  requestAnimationFrame(tick);
+}
+
+$('play').onclick = () => { playing = !playing; $('play').textContent = playing ? '⏸' : '▶'; };
+scrubEl.oninput = () => { frame = Number(scrubEl.value); };
+
+// ---------- device ----------
+function fillDevice(cfg) { $('ip').value = cfg.ip; $('hw').value = cfg.hw; }
+$('saveDevice').onclick = () => busy($('saveDevice'), 'Saving…', async () => {
+  await api('/api/device', { method: 'POST', body: { ip: $('ip').value.trim(), hw: $('hw').value.trim() } });
+  status('Device saved', 'ok');
+});
+$('discover').onclick = () => busy($('discover'), 'Searching…', async () => {
+  status('Discovering devices on the network…');
+  const cfg = await (await api('/api/device/discover', { method: 'POST' })).json();
+  fillDevice(cfg);
+  status(`Found device at ${cfg.ip}`, 'ok');
+});
+$('info').onclick = () => busy($('info'), '…', async () => {
+  const r = await (await api('/api/device/info')).json();
+  status(`${r.info.device_name || 'Twinkly'} · ${r.info.number_of_led} LEDs · mode: ${r.mode}`, 'ok');
+});
+$('off').onclick = () => busy($('off'), '…', async () => {
+  await api('/api/device/mode/off', { method: 'POST' });
+  status('Lights off', 'ok');
+});
+
+// ---------- wiring ----------
+$('addLayer').onclick = () => addLayer();
+$('render').onclick = () => busy($('render'), 'Rendering…', renderPreview);
+$('upload').onclick = () => busy($('upload'), 'Uploading…', uploadMovie);
+$('loadLayout').onclick = () => busy($('loadLayout'), 'Loading…', loadLayout);
+$('layoutSource').onchange = showTreeOpts;
+$('saveScene').onclick = () => busy($('saveScene'), 'Saving…', async () => {
+  const name = prompt('Scene name', $('movieName').value || 'scene');
+  if (!name) return;
+  await api('/api/scenes', { method: 'POST', body: { name, scene: currentScene() } });
+  await refreshScenes();
+  status(`Saved "${name}"`, 'ok');
+});
+
+(async function init() {
+  try {
+    resize();
+    const json = async (path) => (await api(path)).json();
+    const [desc, l, cfg] = await Promise.all([json('/api/effects'), json('/api/layout'), json('/api/device'), refreshScenes()]);
+    ({ effects, frames: frameLimits } = desc);
+    setLayout(l.coordinates, l.source);
+    fillDevice(cfg);
+    // default scene: two sweeps blended together
+    addLayer({ effect: 'sweep', params: { order: 'y' } });
+    addLayer({ effect: 'sweep', params: { order: 'x', color: '#00ff00' } });
+    await renderPreview();
+  } catch (e) { status(e.message, 'err'); }
+  requestAnimationFrame(tick);
+})();
+</script>
+</body>
+</html>

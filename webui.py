@@ -1,0 +1,164 @@
+"""Web UI for previewing scenes and uploading them to a Twinkly device.
+
+Run with:  uv run webui.py   (then open http://localhost:8000)
+
+The routes only parse, call the Studio or Device, and serialise; build the
+app with `create_app(studio, device)`.
+"""
+
+from pathlib import Path
+from typing import Literal
+
+import uvicorn
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.middleware.gzip import GZipMiddleware
+from fastapi.responses import FileResponse, JSONResponse, Response
+from pydantic import BaseModel, Field
+
+from device import Device, DeviceError, Mode
+from effects import describe_effects
+from layout import Layout
+from scene import DEFAULT_FPS, DEFAULT_FRAMES, MAX_FPS, MAX_FRAMES, SavedScene, Scene
+from studio import Studio
+
+ROOT = Path(__file__).parent
+WEB_DIR = ROOT / "web"
+SCENES_DIR = ROOT / "scenes"
+
+
+class DeviceConfig(BaseModel):
+    ip: str
+    hw: str
+
+
+class LayoutRequest(BaseModel):
+    source: Literal["tree", "device"] = "tree"
+    leds: int = Field(250, ge=1, le=2000)
+    seed: int | None = None
+
+
+class UploadRequest(BaseModel):
+    movie_id: str
+    name: str = Field("scene", min_length=1, max_length=32)
+    fps: int | None = Field(None, ge=1, le=MAX_FPS)  # play at a different rate than it was rendered for
+
+
+def create_app(studio: Studio, device: Device) -> FastAPI:
+    app = FastAPI(title="Twinkly Scenes")
+    app.add_middleware(GZipMiddleware)
+
+    @app.exception_handler(DeviceError)
+    def device_error(request: Request, e: DeviceError):
+        return JSONResponse({"detail": str(e)}, status_code=502)
+
+    @app.exception_handler(RequestValidationError)
+    def invalid_request(request: Request, e: RequestValidationError):
+        problems = "; ".join(_describe(err) for err in e.errors())
+        return JSONResponse({"detail": problems}, status_code=400)
+
+    @app.get("/")
+    def index():
+        return FileResponse(WEB_DIR / "index.html")
+
+    @app.get("/api/effects")
+    def effects():
+        return {
+            "frames": {"default": DEFAULT_FRAMES, "max": MAX_FRAMES},
+            "fps": {"default": DEFAULT_FPS, "max": MAX_FPS},
+            "effects": describe_effects(),
+        }
+
+    @app.get("/api/device")
+    def get_device():
+        return device.config
+
+    @app.post("/api/device")
+    def set_device(cfg: DeviceConfig):
+        return device.configure(cfg.ip, cfg.hw)
+
+    @app.post("/api/device/discover")
+    def discover():
+        return device.discover()
+
+    @app.get("/api/device/info")
+    def device_info():
+        return device.info()
+
+    @app.post("/api/device/mode/{mode}")
+    def set_mode(mode: Mode):
+        device.set_mode(mode)
+        return {"mode": mode}
+
+    @app.get("/api/layout")
+    def get_layout():
+        """Coordinates come normalised: centred, longest side spanning -0.5..0.5."""
+        return {"source": studio.layout_source, "coordinates": studio.layout.to_points(normalised=True)}
+
+    @app.post("/api/layout")
+    def set_layout(req: LayoutRequest):
+        layout = device.layout() if req.source == "device" else Layout.tree(req.leds, seed=req.seed)
+        studio.use_layout(layout, req.source)
+        return get_layout()
+
+    @app.post("/api/preview")
+    def preview(scene: Scene):
+        """Render a scene. Returns frames x leds x [r, g, b] bytes, white mixed in, for drawing."""
+        try:
+            movie_id, movie = studio.preview(scene)
+        except ValueError as e:
+            raise HTTPException(400, str(e)) from e
+        return Response(
+            content=movie.display_rgb().tobytes(),
+            media_type="application/octet-stream",
+            headers={"X-Movie-Id": movie_id, "X-Frames": str(movie.frames),
+                     "X-Leds": str(movie.leds), "X-Fps": str(movie.fps)},
+        )
+
+    @app.post("/api/upload")
+    def upload(req: UploadRequest):
+        movie = studio.previewed(req.movie_id)
+        if movie is None:
+            raise HTTPException(404, "Preview expired, render it again before uploading")
+        if req.fps:
+            movie = movie.with_fps(req.fps)
+        stored = device.upload(movie, req.name)
+        return {"ok": True, "movie": stored, "frames": movie.frames, "leds": movie.leds}
+
+    @app.get("/api/scenes")
+    def list_scenes():
+        return [s.model_dump() for s in studio.saved_scenes()]
+
+    @app.post("/api/scenes")
+    def save_scene(saved: SavedScene):
+        try:
+            studio.save_scene(saved)
+        except ValueError as e:
+            raise HTTPException(400, str(e)) from e
+        return {"ok": True}
+
+    @app.delete("/api/scenes/{name}")
+    def delete_scene(name: str):
+        try:
+            studio.delete_scene(name)
+        except ValueError as e:
+            raise HTTPException(400, str(e)) from e
+        return {"ok": True}
+
+    return app
+
+
+def _describe(err: dict) -> str:
+    where = ".".join(str(p) for p in err["loc"] if p != "body")
+    message = err["msg"].removeprefix("Value error, ")
+    return f"{where}: {message}" if where else message
+
+
+if __name__ == "__main__":
+    import argparse
+
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--host", default="127.0.0.1")
+    parser.add_argument("--port", type=int, default=8000)
+    args = parser.parse_args()
+    uvicorn.run(create_app(Studio(SCENES_DIR), Device()), host=args.host, port=args.port)
