@@ -5,10 +5,21 @@ description = "Add your description here"
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
-    "colorist>=1.8.8",
+    "fastapi>=0.165.0",
     "noise>=1.2.2",
     "numpy>=2.3.5",
-    "pygame>=2.6.1",
+    "requests>=2.32.5",
     "urllib3>=2.6.1",
+    "uvicorn>=0.55.0",
     "xled>=0.7.0",
 ]
+
+[dependency-groups]
+dev = [
+    "httpx2>=2.17.0",
+    "pytest>=9.2.0",
+]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
