@@ -111,7 +111,7 @@
 
     <!-- ===== Scene tab ===== -->
     <div class="tab-page" id="tab-scene">
-      <section>
+      <section id="sceneSection">
         <h2>Scene <span class="row"><button class="small" id="addLayer">+ Layer</button></span></h2>
         <label title="Blend: the layers play at once, each blended onto the ones above it in the list, all looping over the longest layer's length. Sequence: the layers play one after another, each for its own length."><span>Combine layers</span>
           <select id="combine"><option value="blend">Blend together</option><option value="sequence">Play in sequence</option></select>
@@ -122,7 +122,8 @@
         <div id="layers"></div>
         <label><span>Brightness</span><input id="brightness" type="range" min="0.05" max="1" step="0.05" value="1"></label>
         <label><span>FPS</span><input id="fps" type="number" min="1" max="250" value="50"></label>
-        <div class="row" style="margin-top:10px">
+        <label><input id="autoScene" type="checkbox" checked style="flex:0"> <span>Preview as I edit</span></label>
+        <div class="row" style="margin-top:6px">
           <button class="primary" id="render">Render preview</button>
         </div>
       </section>
@@ -483,6 +484,27 @@ function loadScene(saved) {
   $('brightness').value = saved.scene.brightness ?? 1;
   $('fps').value = saved.scene.fps || 50;
   $('movieName').value = saved.name;
+  previewSceneSoon(0);
+}
+
+// Re-render the scene shortly after any edit to it, if "Preview as I edit" is on.
+let scenePreviewTimer = null;
+function previewSceneSoon(delay = 400) {
+  if (!$('autoScene').checked || restoring) return;
+  clearTimeout(scenePreviewTimer);
+  scenePreviewTimer = setTimeout(() => renderPreview(currentScene(), 'scene').catch(e => status(e.message, 'err')), delay);
+}
+
+function isSceneEdit(e) {
+  const t = e.target;
+  if (t.id === 'autoScene' || t.id === 'render') return false;
+  if (e.type !== 'click') return true;  // every input and change in the scene section edits the scene
+  const button = t.closest('button');
+  // clicks only count on buttons that change layers (not ✎, which opens the designer)
+  return !!button && (button.id === 'addLayer' || (button.closest('#layers') && button.title !== 'Open in the designer'));
+}
+for (const type of ['input', 'change', 'click']) {
+  $('sceneSection').addEventListener(type, (e) => { if (isSceneEdit(e)) previewSceneSoon(); });
 }
 
 // ---------- designer ----------
@@ -553,6 +575,7 @@ function addDesignToScene() {
     && saved.layer.effect === design.layer.effect && saved.layer.frames === design.layer.frames;
   addLayer({ ...design.layer, design: same ? name : null });
   redrawLayers();
+  previewSceneSoon(0);
   showTab('scene');
   status(`Added ${name ? `"${name}"` : 'the design'} to the scene`, 'ok');
 }
@@ -656,6 +679,7 @@ async function loadLayout() {
   const body = { source: $('layoutSource').value, leds: Number($('leds').value), seed: Number($('seed').value) };
   const r = await (await api('/api/layout', { method: 'POST', body })).json();
   setLayout(r.coordinates, r.source);
+  layoutRequest = body;
   movie = null; $('upload').disabled = true; $('uploadHint').textContent = 'Layout changed, render again';
   status(`Loaded ${r.coordinates.length} LED layout`, 'ok');
   if (lastRendered) await renderPreview(lastRendered.scene, lastRendered.what);
@@ -800,6 +824,96 @@ function tick(t) {
 $('play').onclick = () => { playing = !playing; $('play').textContent = playing ? '⏸' : '▶'; };
 scrubEl.oninput = () => { frame = Number(scrubEl.value); };
 
+// ---------- session ----------
+// The page's working state is kept in localStorage, so a reload (or a server
+// restart) picks up where you left off. Saved scenes and designs live on the
+// server; this is just the work in progress.
+const SESSION_KEY = 'twinkly-session-v1';
+let layoutRequest = null;  // the last layout loaded from the form, re-requested after a server restart
+let restoring = true;      // don't save the half-built page while it's being restored
+
+function sessionState() {
+  return {
+    tab: document.querySelector('.tabs button.on')?.dataset.tab,
+    scene: { ...currentScene(), layers: [...$('layers').children].map(box => ({ ...layerBody(box._state), edited: !!box._state.edited })) },
+    movieName: $('movieName').value,
+    design: design && { name: $('designName').value, layer: designBody(design.layer) },
+    livePreview: $('livePreview').checked,
+    autoScene: $('autoScene').checked,
+    view: { ...view }, spin: spinEl.checked, playing,
+    layoutRequest,
+    previewing: lastRendered && (lastRendered.what === 'scene' ? 'scene' : 'design'),
+  };
+}
+
+function saveSession() {
+  if (restoring) return;
+  try { localStorage.setItem(SESSION_KEY, JSON.stringify(sessionState())); } catch {}  // full or blocked: not worth an error
+}
+
+let sessionTimer = null;
+function saveSessionSoon() {
+  clearTimeout(sessionTimer);
+  sessionTimer = setTimeout(saveSession, 300);  // after the event's own handlers have updated the state
+}
+for (const type of ['input', 'change', 'click', 'pointerup', 'wheel']) document.addEventListener(type, saveSessionSoon, true);
+window.addEventListener('pagehide', saveSession);
+
+function loadSession() {
+  try { return JSON.parse(localStorage.getItem(SESSION_KEY)); } catch { return null; }
+}
+
+// Rebuild the page from a saved session. Returns false if there's nothing usable to restore.
+function restoreSession(saved) {
+  const layers = (saved?.scene?.layers || []).filter(l => effects[l.effect]);  // effects may have been removed since
+  if (!layers.length) return false;
+  $('layers').innerHTML = '';
+  layers.forEach(addLayer);
+  $('combine').value = saved.scene.combine === 'sequence' ? 'sequence' : 'blend';
+  $('fade').value = saved.scene.fade ?? 0;
+  $('brightness').value = saved.scene.brightness ?? 1;
+  $('fps').value = saved.scene.fps || 50;
+  $('movieName').value = saved.movieName || 'scene';
+  showCombine();
+
+  if (effects[saved.design?.layer?.effect]) {
+    const layer = saved.design.layer;
+    design = { name: saved.design.name || '', layer: { ...newLayer(layer.effect), ...layer } };
+    design.layer.params = { ...defaultParams(layer.effect), ...layer.params };
+    $('designName').value = design.name;
+    drawDesigner();
+    drawLibrary();
+  }
+  $('livePreview').checked = saved.livePreview ?? true;
+  $('autoScene').checked = saved.autoScene ?? true;
+
+  if (saved.view) Object.assign(view, saved.view);
+  spinEl.checked = saved.spin ?? true;
+  if (saved.playing === false) { playing = false; $('play').textContent = '▶'; }
+  if (saved.tab) showTab(saved.tab);
+
+  if (saved.layoutRequest) {
+    layoutRequest = saved.layoutRequest;
+    $('layoutSource').value = layoutRequest.source;
+    $('leds').value = layoutRequest.leds;
+    $('seed').value = layoutRequest.seed;
+    showTreeOpts();
+  }
+  return true;
+}
+
+// After a server restart the server is back on its default tree: ask for the saved layout again.
+async function restoreLayout(serverLayout) {
+  const want = layoutRequest;
+  if (!want) return;
+  // a tree is cheap and exact to rebuild; the device layout only needs fetching if it isn't loaded
+  if (want.source === 'device' && serverLayout.source === 'device') return;
+  try {
+    const r = await (await api('/api/layout', { method: 'POST', body: want })).json();
+    setLayout(r.coordinates, r.source);
+  } catch (e) { status(`Couldn't restore the LED layout: ${e.message}`, 'err'); }
+}
+
 // ---------- device ----------
 function fillDevice(cfg) { $('ip').value = cfg.ip; $('hw').value = cfg.hw; }
 $('saveDevice').onclick = () => busy($('saveDevice'), 'Saving…', async () => {
@@ -841,6 +955,7 @@ $('previewDesign').onclick = () => busy($('previewDesign'), 'Rendering…', prev
 $('saveDesign').onclick = () => busy($('saveDesign'), 'Saving…', saveDesign);
 $('addDesignToScene').onclick = addDesignToScene;
 $('livePreview').onchange = () => previewDesignSoon(0);
+$('autoScene').onchange = () => previewSceneSoon(0);
 
 $('front').oninput = () => setFront(Number($('front').value));
 $('frontValue').onchange = () => setFront(Number($('frontValue').value));
@@ -866,14 +981,25 @@ $('lookAtFront').onclick = () => {
     $('designName').value = '';
     drawDesigner();
     drawLibrary();
-    // default scene: candy cane spiral with snow falling over it
-    const pick = (name) => library.find(d => d.name === name);
-    if (pick('Candy cane')) addLayer({ ...pick('Candy cane').layer });
-    if (pick('Snowfall')) addLayer({ ...pick('Snowfall').layer, blend: 'over' });
-    if (!$('layers').children.length) addLayer();
-    showCombine();
-    await renderPreview(currentScene(), 'scene');
+    const saved = loadSession();
+    let restored = false;
+    try { restored = restoreSession(saved); } catch (e) { console.warn('Session not restored', e); }
+    if (!restored) {
+      // default scene: candy cane spiral with snow falling over it
+      $('layers').innerHTML = '';
+      const pick = (name) => library.find(d => d.name === name);
+      if (pick('Candy cane')) addLayer({ ...pick('Candy cane').layer });
+      if (pick('Snowfall')) addLayer({ ...pick('Snowfall').layer, blend: 'over' });
+      if (!$('layers').children.length) addLayer();
+      showCombine();
+    }
+    await restoreLayout(l);
+    restoring = false;
+    if (restored && saved.previewing === 'design') await previewDesign();
+    else await renderPreview(currentScene(), 'scene');
+    if (restored) status('Restored your last session', 'ok');
   } catch (e) { status(e.message, 'err'); }
+  restoring = false;
   requestAnimationFrame(tick);
 })();
 </script>
