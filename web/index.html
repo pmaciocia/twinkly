@@ -13,10 +13,10 @@
   body { margin: 0; font: 14px/1.4 system-ui, -apple-system, sans-serif; background: var(--bg); color: var(--text); }
   header { display: flex; align-items: center; gap: 16px; padding: 10px 18px; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
   header h1 { font-size: 17px; margin: 0 12px 0 0; }
-  main { display: grid; grid-template-columns: 380px 1fr; height: calc(100vh - 54px); }
+  main { display: grid; grid-template-columns: 400px 1fr; height: calc(100vh - 54px); }
   aside { border-right: 1px solid var(--line); overflow-y: auto; padding: 14px; display: flex; flex-direction: column; gap: 14px; }
   section { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 12px; }
-  section h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 0 0 10px; display: flex; justify-content: space-between; align-items: center; }
+  section h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 0 0 10px; display: flex; justify-content: space-between; align-items: center; gap: 6px; }
   label { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin: 6px 0; color: var(--muted); }
   label > span { flex: 1; }
   input, select, button { font: inherit; color: var(--text); background: #0f121a; border: 1px solid var(--line); border-radius: 5px; padding: 5px 8px; }
@@ -30,10 +30,45 @@
   button.small { padding: 2px 8px; font-size: 12px; }
   button:disabled { opacity: .5; cursor: default; }
   .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .grow { flex: 1; }
+
+  /* tabs */
+  .tabs { display: flex; gap: 4px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 4px; }
+  .tabs button { flex: 1; border: 0; background: transparent; color: var(--muted); padding: 7px; font-weight: 600; }
+  .tabs button.on { background: #252b3b; color: var(--text); }
+  .tab-page { display: flex; flex-direction: column; gap: 14px; }
+  .tab-page[hidden] { display: none; }
+
+  /* scene layers */
   .layer { border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; margin-bottom: 8px; background: #141824; }
   .layer .head { display: flex; gap: 6px; align-items: center; }
-  .layer .head select { flex: 1; }
-  .layer .desc { color: var(--muted); font-size: 12px; margin: 4px 0; }
+  .layer .head select { flex: 1; min-width: 0; }
+  .desc { color: var(--muted); font-size: 12px; margin: 4px 0; }
+  .desc b { color: var(--accent); font-weight: 600; }
+  .blend { display: flex; gap: 6px; align-items: center; margin: 6px 0 2px; padding-bottom: 6px; border-bottom: 1px dashed var(--line); color: var(--muted); }
+  .blend select { flex: 1; min-width: 0; }
+  .blend input[type=range] { width: 80px; }
+  .blend .pct { width: 34px; text-align: right; font-size: 12px; }
+
+  /* direction icons */
+  .dir { margin: 8px 0; color: var(--muted); }
+  .dir .caption { display: flex; justify-content: space-between; margin-bottom: 4px; }
+  .dir .caption em { font-style: normal; color: var(--text); }
+  .icons { display: flex; gap: 4px; flex-wrap: wrap; }
+  .icons button { padding: 3px; width: 38px; height: 38px; color: var(--muted); }
+  .icons button svg { width: 30px; height: 30px; display: block; }
+  .icons button.on { border-color: var(--accent); color: var(--accent); background: #2b2616; }
+  .icons .tree { stroke-opacity: .3; }
+
+  /* design library */
+  .library { display: grid; grid-template-columns: repeat(auto-fill, minmax(108px, 1fr)); gap: 6px; max-height: 300px; overflow-y: auto; }
+  .card { position: relative; border: 1px solid var(--line); border-radius: 6px; background: #141824; cursor: pointer; overflow: hidden; text-align: left; padding: 0; }
+  .card:hover, .card.on { border-color: var(--accent); }
+  .card .swatch { height: 22px; }
+  .card .name { padding: 4px 6px; font-size: 12px; line-height: 1.25; }
+  .card .tag { color: var(--muted); font-size: 10px; display: block; }
+  .card .del { position: absolute; top: 2px; right: 2px; padding: 0 5px; font-size: 11px; line-height: 16px; background: #0009; border: 0; }
+
   .stage { position: relative; display: flex; flex-direction: column; min-width: 0; }
   canvas { flex: 1; width: 100%; min-height: 0; background: radial-gradient(ellipse at 50% 70%, #1a2033 0%, #0a0c12 80%); cursor: grab; }
   canvas:active { cursor: grabbing; }
@@ -48,6 +83,8 @@
   .scene-item a:hover { color: var(--accent); }
   .overlay { position: absolute; top: 10px; left: 14px; color: var(--muted); font-size: 12px; pointer-events: none; }
   .ip { width: 130px; } .hw { width: 150px; }
+  #front { flex: 1; }
+  #frontValue { width: 62px; }
 </style>
 </head>
 <body>
@@ -67,19 +104,56 @@
 
 <main>
   <aside>
-    <section>
-      <h2>Scene <button class="small" id="addLayer">+ Layer</button></h2>
-      <div id="layers"></div>
-      <label><span>Combine layers</span>
-        <select id="combine"><option value="max">Blend (brightest)</option><option value="sequence">Play in sequence</option></select>
-      </label>
-      <label><span>Brightness</span><input id="brightness" type="range" min="0.05" max="1" step="0.05" value="1"></label>
-      <label><span>FPS</span><input id="fps" type="number" min="1" max="250" value="50"></label>
-      <div class="row" style="margin-top:10px">
-        <button class="primary" id="render">Render preview</button>
-      </div>
-    </section>
+    <nav class="tabs">
+      <button data-tab="scene" class="on">Scene</button>
+      <button data-tab="designer">Designer</button>
+    </nav>
 
+    <!-- ===== Scene tab ===== -->
+    <div class="tab-page" id="tab-scene">
+      <section>
+        <h2>Scene <span class="row"><button class="small" id="addLayer">+ Layer</button></span></h2>
+        <label title="Blend: the layers play at once, each blended onto the ones above it in the list, all looping over the longest layer's length. Sequence: the layers play one after another, each for its own length."><span>Combine layers</span>
+          <select id="combine"><option value="blend">Blend together</option><option value="sequence">Play in sequence</option></select>
+        </label>
+        <div class="desc" id="combineHint"></div>
+        <label id="fadeRow" title="Each layer fades into the next over this many frames, and the last into the first, so the movie still loops seamlessly. 0 cuts straight across."><span>Crossfade (frames)</span>
+          <input id="fade" type="number" min="0" max="5000" value="50"></label>
+        <div id="layers"></div>
+        <label><span>Brightness</span><input id="brightness" type="range" min="0.05" max="1" step="0.05" value="1"></label>
+        <label><span>FPS</span><input id="fps" type="number" min="1" max="250" value="50"></label>
+        <div class="row" style="margin-top:10px">
+          <button class="primary" id="render">Render preview</button>
+        </div>
+      </section>
+
+      <section>
+        <h2>Saved scenes <button class="small" id="saveScene">Save current</button></h2>
+        <div id="scenes" class="muted">None yet</div>
+      </section>
+    </div>
+
+    <!-- ===== Designer tab ===== -->
+    <div class="tab-page" id="tab-designer" hidden>
+      <section>
+        <h2>Library <span class="muted" style="text-transform:none;letter-spacing:0">click to open</span></h2>
+        <div class="library" id="library"></div>
+      </section>
+
+      <section>
+        <h2>Design <button class="small" id="newDesign">New</button></h2>
+        <label><span>Name</span><input id="designName" type="text" maxlength="64" placeholder="My effect"></label>
+        <div id="designEditor"></div>
+        <label><input id="livePreview" type="checkbox" checked style="flex:0"> <span>Preview as I edit</span></label>
+        <div class="row" style="margin-top:8px">
+          <button id="previewDesign">Preview</button>
+          <button class="primary" id="saveDesign">Save to library</button>
+          <button id="addDesignToScene">Add to scene</button>
+        </div>
+      </section>
+    </div>
+
+    <!-- ===== always visible ===== -->
     <section>
       <h2>Upload to device</h2>
       <label><span>Movie name</span><input id="movieName" type="text" value="scene" maxlength="32"></label>
@@ -87,11 +161,6 @@
         <button class="primary" id="upload" disabled>Upload preview</button>
         <span class="muted" id="uploadHint">Render a preview first</span>
       </div>
-    </section>
-
-    <section>
-      <h2>Saved scenes <button class="small" id="saveScene">Save current</button></h2>
-      <div id="scenes" class="muted">None yet</div>
     </section>
 
     <section>
@@ -104,6 +173,19 @@
         <label><span>Seed</span><input id="seed" type="number" value="1"></label>
       </div>
       <div class="row" style="margin-top:8px"><button id="loadLayout">Load layout</button><span class="muted" id="layoutInfo"></span></div>
+
+      <div class="desc" style="margin-top:12px">
+        <b>Front of the tree</b>: the side people see. Directions like left → right are measured from here.
+        Turn the view until you're looking at the front, then use the current view.
+      </div>
+      <div class="row">
+        <input id="front" type="range" min="0" max="359" step="1" value="0">
+        <input id="frontValue" type="number" min="0" max="359" value="0"><span class="muted">°</span>
+      </div>
+      <div class="row" style="margin-top:6px">
+        <button id="frontFromView">Use current view</button>
+        <button id="lookAtFront">Look at front</button>
+      </div>
     </section>
   </aside>
 
@@ -122,16 +204,20 @@
 <script>
 const $ = (id) => document.getElementById(id);
 let effects = {};
+let library = [];         // [{name, builtin, layer: {effect, frames, params, design}}]
 let frameLimits = { default: 600, max: 5000 };  // replaced by the server's values
+let blendModes = [];      // [{key, label, help}]
 let layout = [];          // [{x,y,z}] normalised
+let front = 0;            // degrees, see Layout.facing
 let movie = null;         // {data: Uint8Array of [r,g,b] per LED per frame, frames, leds, id}
+let lastRendered = null;  // {scene, what} so a front change can re-render it
 let playing = true, frame = 0, lastTick = 0;
 let view = { yaw: 0.6, pitch: 0.25, zoom: 1.6 };
 
 // ---------- helpers ----------
 function status(msg, kind = '') {
-  const el = $('status');
-  el.textContent = msg; el.className = kind;
+  const s = $('status');
+  s.textContent = msg; s.className = kind;
 }
 
 async function api(path, opts = {}) {
@@ -156,39 +242,63 @@ async function busy(btn, label, fn) {
   finally { btn.disabled = false; btn.textContent = old; }
 }
 
-// ---------- scene editor ----------
+const clone = (o) => JSON.parse(JSON.stringify(o));
+
 function defaultParams(key) {
   return Object.fromEntries(effects[key].params.map(p => [p.name, p.default]));
 }
 
-function addLayer(layer) {
-  const key = layer?.effect || Object.keys(effects)[0];
-  const state = { effect: key, frames: layer?.frames ?? frameLimits.default, params: { ...defaultParams(key), ...(layer?.params || {}) } };
-  const el = document.createElement('div');
-  el.className = 'layer';
-  el._state = state;
-  $('layers').appendChild(el);
-  drawLayer(el);
+function newLayer(effect = 'twinkle') {
+  return { effect, frames: frameLimits.default, params: defaultParams(effect), design: null, blend: 'max', opacity: 1 };
 }
 
-function drawLayer(el) {
-  const s = el._state, eff = effects[s.effect];
-  el.innerHTML = '';
-  const head = document.createElement('div'); head.className = 'head';
-  const sel = document.createElement('select');
-  for (const [k, e] of Object.entries(effects)) sel.add(new Option(e.label, k, false, k === s.effect));
-  sel.onchange = () => { s.effect = sel.value; s.params = defaultParams(sel.value); drawLayer(el); };
-  const rm = document.createElement('button'); rm.className = 'small'; rm.textContent = '✕'; rm.title = 'Remove layer';
-  rm.onclick = () => el.remove();
-  head.append(sel, rm);
-  const desc = document.createElement('div'); desc.className = 'desc'; desc.textContent = eff.description;
-  el.append(head, desc);
+// A layer as the server expects it (drops UI-only fields).
+const layerBody = (s) => ({
+  effect: s.effect, frames: s.frames, params: s.params, design: s.design, blend: s.blend ?? 'max', opacity: s.opacity ?? 1,
+});
+// A design keeps only the effect: how a layer blends belongs to the scene.
+const designBody = (s) => ({ effect: s.effect, frames: s.frames, params: s.params });
 
-  el.append(field({ name: 'frames', label: 'Max frames', type: 'int', min: 1, max: frameLimits.max }, s.frames, v => s.frames = v));
-  for (const p of eff.params) el.append(field(p, s.params[p.name], v => s.params[p.name] = v));
+// ---------- direction icons ----------
+// Drawn as seen from the front of the tree. Option values are layout orders / axes.
+const TREE = '<path class="tree" d="M16 3 L27 27 H5 Z" fill="none"/>';
+const DIRECTIONS = {
+  y: ['Bottom → top', `${TREE}<path d="M16 26 V8 M11.5 12.5 L16 8 L20.5 12.5"/>`],
+  x: ['Left → right', `${TREE}<path d="M6 19 H26 M21.5 14.5 L26 19 L21.5 23.5"/>`],
+  z: ['Back → front', `${TREE}<circle cx="16" cy="18" r="7"/><circle cx="16" cy="18" r="2" fill="currentColor"/>`],
+  diagonal: ['Diagonal, bottom left → top right', `${TREE}<path d="M7 26 L25 8 M18 8 H25 V15"/>`],
+  radial: ['Centre → outside', `${TREE}<circle cx="16" cy="19" r="2" fill="currentColor"/><path d="M12 19 H5 M8 16 L5 19 L8 22 M20 19 H27 M24 16 L27 19 L24 22"/>`],
+  index: ['Along the string', '<path d="M4 27 C12 27 22 24 22 20 S8 16 10 12 S20 7 26 5"/><circle cx="4" cy="27" r="1.8" fill="currentColor"/><circle cx="14" cy="25.4" r="1.8" fill="currentColor"/><circle cx="18" cy="17" r="1.8" fill="currentColor"/><circle cx="11" cy="11" r="1.8" fill="currentColor"/><circle cx="26" cy="5" r="1.8" fill="currentColor"/>'],
+  random: ['Random', '<g fill="currentColor"><circle cx="8" cy="9" r="2"/><circle cx="21" cy="6" r="2"/><circle cx="14" cy="16" r="2"/><circle cx="25" cy="18" r="2"/><circle cx="7" cy="24" r="2"/><circle cx="19" cy="26" r="2"/></g>'],
+};
+const icon = (key) => `<svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${DIRECTIONS[key]?.[1] || ''}</svg>`;
+
+function directionField(p, value, onChange) {
+  const box = document.createElement('div'); box.className = 'dir'; box.title = p.help || '';
+  const caption = document.createElement('div'); caption.className = 'caption';
+  const name = document.createElement('span'); name.textContent = p.label;
+  const chosen = document.createElement('em');
+  caption.append(name, chosen);
+  const icons = document.createElement('div'); icons.className = 'icons';
+  const pick = (v) => {
+    chosen.textContent = DIRECTIONS[v]?.[0] || v;
+    for (const b of icons.children) b.classList.toggle('on', b.dataset.value === v);
+  };
+  for (const o of p.options) {
+    const b = document.createElement('button');
+    b.type = 'button'; b.dataset.value = o; b.title = DIRECTIONS[o]?.[0] || o;
+    b.innerHTML = DIRECTIONS[o] ? icon(o) : o;
+    b.onclick = () => { pick(o); onChange(o); };
+    icons.append(b);
+  }
+  pick(value);
+  box.append(caption, icons);
+  return box;
 }
 
+// ---------- parameter forms ----------
 function field(p, value, onChange) {
+  if (p.widget === 'direction') return directionField(p, value, onChange);
   const label = document.createElement('label');
   label.title = p.help || '';
   const span = document.createElement('span'); span.textContent = p.label;
@@ -210,10 +320,155 @@ function field(p, value, onChange) {
   return label;
 }
 
+// The frames + parameter fields for a layer state `s`; `changed` runs after every edit.
+function paramFields(s, changed) {
+  const eff = effects[s.effect];
+  return [
+    field({ name: 'frames', label: 'Loop length (frames)', type: 'int', min: 1, max: frameLimits.max,
+            help: 'The effect is timed to loop seamlessly over this many frames. Speeds are rounded a little to fit.' }, s.frames,
+          v => { s.frames = v; changed(); }),
+    ...eff.params.map(p => field(p, s.params[p.name], v => { s.params[p.name] = v; changed(); })),
+  ];
+}
+
+// <select> of library designs and raw effects; value is "design:<name>" or "effect:<key>".
+function effectPicker(s, { withLibrary }) {
+  const sel = document.createElement('select');
+  if (withLibrary && library.length) {
+    const lib = document.createElement('optgroup'); lib.label = 'From the library';
+    for (const d of library) lib.append(new Option(d.name, `design:${d.name}`, false, s.design === d.name));
+    sel.append(lib);
+  }
+  const raw = document.createElement('optgroup'); raw.label = withLibrary ? 'Design it here' : 'Effect';
+  for (const [k, e] of Object.entries(effects)) raw.append(new Option(e.label, `effect:${k}`, false, !s.design && k === s.effect));
+  sel.append(raw);
+  if (withLibrary && s.design && !library.some(d => d.name === s.design)) {
+    // the design was deleted from the library since; the layer keeps its copy
+    sel.prepend(new Option(`${s.design} (not in library)`, `design:${s.design}`, false, true));
+  }
+  return sel;
+}
+
+// Swatch for a library card: the design's colours, or a stand-in for colourless effects.
+function swatch(layer) {
+  const special = {
+    rainbow: 'linear-gradient(90deg,#f00,#f80,#ff0,#0f0,#00f,#4b0082,#9400d3)',
+    rainbow_plane: 'linear-gradient(90deg,#f00,#f80,#ff0,#0f0,#00f,#4b0082,#9400d3)',
+    perlin: 'linear-gradient(90deg,#9400d3,#00f,#0f0,#ff0,#f80,#f00)',
+    fire: 'linear-gradient(90deg,#000,#6e0000,#ff1e00,#ff6e00,#ffbe14,#ffe65a)',
+    comets: 'radial-gradient(circle at 25% 50%,#f0f 0 4px,transparent 6px),radial-gradient(circle at 70% 40%,#0ff 0 4px,transparent 6px),#111',
+  };
+  if (special[layer.effect]) return special[layer.effect];
+  const colours = effects[layer.effect].params.filter(p => p.type === 'color').map(p => layer.params[p.name]);
+  if (!colours.length) return '#333';
+  if (colours.length === 1) return colours[0];
+  return `linear-gradient(90deg, ${colours.map((c, i) => `${c} ${i * 100 / colours.length}% ${(i + 1) * 100 / colours.length}%`).join(',')})`;
+}
+
+// ---------- tabs ----------
+function showTab(name) {
+  for (const b of document.querySelectorAll('.tabs button')) b.classList.toggle('on', b.dataset.tab === name);
+  for (const page of document.querySelectorAll('.tab-page')) page.hidden = page.id !== `tab-${name}`;
+}
+for (const b of document.querySelectorAll('.tabs button')) b.onclick = () => showTab(b.dataset.tab);
+
+// ---------- scene editor ----------
+function addLayer(layer) {
+  const state = layer ? { ...newLayer(layer.effect), ...clone(layer) } : newLayer();
+  state.params = { ...defaultParams(state.effect), ...state.params };
+  const box = document.createElement('div');
+  box.className = 'layer';
+  box._state = state;
+  $('layers').appendChild(box);
+  drawLayer(box);
+}
+
+function drawLayer(box) {
+  const s = box._state, eff = effects[s.effect];
+  box.innerHTML = '';
+  const head = document.createElement('div'); head.className = 'head';
+  const sel = effectPicker(s, { withLibrary: true });
+  sel.onchange = () => {
+    const [kind, value] = sel.value.split(/:(.*)/s);
+    const keep = { blend: s.blend, opacity: s.opacity };  // how it blends stays with the layer
+    if (kind === 'design') {
+      const d = library.find(d => d.name === value);
+      if (d) box._state = { ...clone(d.layer), design: d.name, ...keep };
+    } else {
+      box._state = { ...newLayer(value), ...keep };
+    }
+    drawLayer(box);
+  };
+  const edit = document.createElement('button'); edit.className = 'small'; edit.textContent = '✎';
+  edit.title = 'Open in the designer';
+  edit.onclick = () => { openDesign({ name: s.design || '', layer: s }); showTab('designer'); };
+  const rm = document.createElement('button'); rm.className = 'small'; rm.textContent = '✕'; rm.title = 'Remove layer';
+  rm.onclick = () => { box.remove(); redrawLayers(); };
+  const up = document.createElement('button'); up.className = 'small'; up.textContent = '↑'; up.title = 'Move up (further down the stack)';
+  up.disabled = !box.previousElementSibling;
+  up.onclick = () => { box.previousElementSibling?.before(box); redrawLayers(); };
+  const down = document.createElement('button'); down.className = 'small'; down.textContent = '↓'; down.title = 'Move down (further up the stack)';
+  down.disabled = !box.nextElementSibling;
+  down.onclick = () => { box.nextElementSibling?.after(box); redrawLayers(); };
+  head.append(sel, up, down, edit, rm);
+
+  const desc = document.createElement('div'); desc.className = 'desc';
+  const describe = () => {
+    desc.innerHTML = '';
+    if (s.design) {
+      const b = document.createElement('b'); b.textContent = s.edited ? `${s.design} (edited)` : s.design;
+      desc.append(b, ' · ');
+    }
+    desc.append(eff.description);
+  };
+  describe();
+  box.append(head, desc);
+  if ($('combine').value === 'blend') box.append(blendControls(s, !box.previousElementSibling));
+  box.append(...paramFields(s, () => { if (s.design && !s.edited) { s.edited = true; describe(); } }));
+}
+
+// Blend mode and opacity for a layer in a blended scene. The first layer is the base, drawn on black.
+function blendControls(s, isBase) {
+  const row = document.createElement('div'); row.className = 'blend';
+  if (isBase) {
+    const note = document.createElement('span'); note.className = 'grow'; note.textContent = 'Base layer';
+    row.append(note);
+  } else {
+    const sel = document.createElement('select');
+    for (const m of blendModes) {
+      const o = new Option(m.label, m.key, false, m.key === s.blend); o.title = m.help; sel.add(o);
+    }
+    const helpFor = () => blendModes.find(m => m.key === sel.value)?.help || '';
+    sel.title = helpFor();
+    sel.onchange = () => { s.blend = sel.value; sel.title = helpFor(); };
+    row.append('Blend', sel);
+  }
+  const opacity = document.createElement('input');
+  Object.assign(opacity, { type: 'range', min: 0, max: 1, step: 0.05, value: s.opacity ?? 1, title: 'Opacity' });
+  const pct = document.createElement('span'); pct.className = 'pct';
+  const show = () => { pct.textContent = `${Math.round(opacity.value * 100)}%`; };
+  opacity.oninput = () => { s.opacity = Number(opacity.value); show(); };
+  show();
+  row.append(opacity, pct);
+  return row;
+}
+
+function showCombine() {
+  const blend = $('combine').value === 'blend';
+  $('fadeRow').style.display = blend ? 'none' : '';
+  $('combineHint').textContent = blend
+    ? 'Layers stack in list order: the first is the base, each one below is blended on top of it.'
+    : 'Layers play top to bottom, then loop back to the first.';
+  redrawLayers();
+}
+
+function redrawLayers() { for (const box of $('layers').children) drawLayer(box); }
+
 function currentScene() {
   return {
-    layers: [...$('layers').children].map(el => el._state),
+    layers: [...$('layers').children].map(box => layerBody(box._state)),
     combine: $('combine').value,
+    fade: Number($('fade').value),
     brightness: Number($('brightness').value),
     fps: Number($('fps').value),
   };
@@ -222,27 +477,142 @@ function currentScene() {
 function loadScene(saved) {
   $('layers').innerHTML = '';
   saved.scene.layers.forEach(addLayer);
-  $('combine').value = saved.scene.combine || 'max';
+  $('combine').value = saved.scene.combine === 'sequence' ? 'sequence' : 'blend';
+  $('fade').value = saved.scene.fade ?? 0;
+  showCombine();
   $('brightness').value = saved.scene.brightness ?? 1;
   $('fps').value = saved.scene.fps || 50;
   $('movieName').value = saved.name;
 }
 
+// ---------- designer ----------
+let design = null;  // {name, layer}: the design being edited
+let livePreviewTimer = null;
+
+function openDesign(d) {
+  design = { name: d.name || '', layer: { ...newLayer(d.layer.effect), ...clone(d.layer) } };
+  design.layer.params = { ...defaultParams(design.layer.effect), ...design.layer.params };
+  $('designName').value = design.name;
+  drawDesigner();
+  drawLibrary();
+  previewDesignSoon(0);
+}
+
+function drawDesigner() {
+  const s = design.layer, box = $('designEditor');
+  box.innerHTML = '';
+  const label = document.createElement('label');
+  const span = document.createElement('span'); span.textContent = 'Effect';
+  const sel = effectPicker({ effect: s.effect, design: null }, { withLibrary: false });
+  sel.onchange = () => {
+    const key = sel.value.slice('effect:'.length);
+    design.layer = { ...newLayer(key), frames: s.frames };
+    drawDesigner();
+    previewDesignSoon(0);
+  };
+  label.append(span, sel);
+  const desc = document.createElement('div'); desc.className = 'desc'; desc.textContent = effects[s.effect].description;
+  box.append(label, desc, ...paramFields(s, () => previewDesignSoon()));
+}
+
+function previewDesignSoon(delay = 350) {
+  if (!$('livePreview').checked) return;
+  clearTimeout(livePreviewTimer);
+  livePreviewTimer = setTimeout(() => previewDesign().catch(e => status(e.message, 'err')), delay);
+}
+
+function designScene() {
+  return {
+    layers: [designBody(design.layer)],
+    combine: 'blend',
+    brightness: Number($('brightness').value),
+    fps: Number($('fps').value),
+  };
+}
+
+function previewDesign() {
+  return renderPreview(designScene(), `design "${$('designName').value || effects[design.layer.effect].label}"`);
+}
+
+async function saveDesign() {
+  const name = $('designName').value.trim();
+  if (!name) { $('designName').focus(); throw new Error('Give the design a name first'); }
+  const existing = library.find(d => d.name.toLowerCase() === name.toLowerCase());
+  if (existing && !existing.builtin && !confirm(`Replace "${existing.name}" in the library?`)) return;
+  await api('/api/designs', { method: 'POST', body: { name, layer: designBody(design.layer) } });
+  design.name = name;
+  await refreshLibrary();
+  status(`Saved "${name}" to the library`, 'ok');
+}
+
+function addDesignToScene() {
+  const name = $('designName').value.trim();
+  const saved = library.find(d => d.name === name);
+  // only keep the library link if the layer matches what's saved under that name
+  const same = saved && JSON.stringify(saved.layer.params) === JSON.stringify(design.layer.params)
+    && saved.layer.effect === design.layer.effect && saved.layer.frames === design.layer.frames;
+  addLayer({ ...design.layer, design: same ? name : null });
+  redrawLayers();
+  showTab('scene');
+  status(`Added ${name ? `"${name}"` : 'the design'} to the scene`, 'ok');
+}
+
+async function refreshLibrary() {
+  library = await (await api('/api/designs')).json();
+  drawLibrary();
+  redrawLayers();
+}
+
+function drawLibrary() {
+  const box = $('library');
+  box.innerHTML = '';
+  for (const d of library) {
+    const card = document.createElement('div'); card.className = 'card';
+    card.classList.toggle('on', design?.name === d.name);
+    card.title = effects[d.layer.effect]?.description || '';
+    const sw = document.createElement('div'); sw.className = 'swatch'; sw.style.background = swatch(d.layer);
+    const name = document.createElement('div'); name.className = 'name'; name.textContent = d.name;
+    const tag = document.createElement('span'); tag.className = 'tag';
+    tag.textContent = d.builtin ? `${effects[d.layer.effect].label} · built-in` : effects[d.layer.effect].label;
+    name.append(tag);
+    card.append(sw, name);
+    card.onclick = () => { openDesign(d); status(`Opened "${d.name}"${d.builtin ? ' (built-in: save under a new name to keep changes)' : ''}`, 'ok'); };
+    if (!d.builtin) {
+      const del = document.createElement('button'); del.className = 'del'; del.textContent = '✕'; del.title = 'Delete from library';
+      del.onclick = async (e) => {
+        e.stopPropagation();
+        if (!confirm(`Delete "${d.name}" from the library? Scenes that use it keep their copy.`)) return;
+        try {
+          await api(`/api/designs/${encodeURIComponent(d.name)}`, { method: 'DELETE' });
+          await refreshLibrary();
+          status(`Deleted "${d.name}"`, 'ok');
+        } catch (err) { status(err.message, 'err'); }
+      };
+      card.append(del);
+    }
+    box.append(card);
+  }
+}
+
 // ---------- rendering & upload ----------
-async function renderPreview() {
-  status('Rendering…');
-  const res = await api('/api/preview', { method: 'POST', body: currentScene() });
+let renderSeq = 0;
+async function renderPreview(scene, what) {
+  const seq = ++renderSeq;
+  status(`Rendering ${what}…`);
+  const res = await api('/api/preview', { method: 'POST', body: scene });
   const data = new Uint8Array(await res.arrayBuffer());
+  if (seq !== renderSeq) return;  // a newer render has started; drop this one
   movie = {
     data, id: res.headers.get('X-Movie-Id'),
     frames: Number(res.headers.get('X-Frames')), leds: Number(res.headers.get('X-Leds')),
   };
+  lastRendered = { scene, what };
   frame = 0; needsDraw = true;
   $('scrub').max = movie.frames - 1;
   $('upload').disabled = false;
   const secs = (movie.frames / Number($('fps').value)).toFixed(1);
-  $('uploadHint').textContent = `${movie.frames} frames · ${movie.leds} LEDs · ${secs}s`;
-  status(`Rendered ${movie.frames} frames`, 'ok');
+  $('uploadHint').textContent = `${what}: ${movie.frames} frames · ${secs}s`;
+  status(`Rendered ${what}`, 'ok');
 }
 
 async function uploadMovie() {
@@ -271,7 +641,7 @@ async function refreshScenes() {
   }
 }
 
-// ---------- layout ----------
+// ---------- layout & front ----------
 function showTreeOpts() { $('treeOpts').style.display = $('layoutSource').value === 'tree' ? '' : 'none'; }
 
 function setLayout(coords, source) {
@@ -288,7 +658,30 @@ async function loadLayout() {
   setLayout(r.coordinates, r.source);
   movie = null; $('upload').disabled = true; $('uploadHint').textContent = 'Layout changed, render again';
   status(`Loaded ${r.coordinates.length} LED layout`, 'ok');
+  if (lastRendered) await renderPreview(lastRendered.scene, lastRendered.what);
 }
+
+function showFront(deg) {
+  front = ((Math.round(deg) % 360) + 360) % 360;
+  $('front').value = front; $('frontValue').value = front;
+  needsDraw = true;
+}
+
+let frontTimer = null;
+function setFront(deg) {
+  showFront(deg);
+  clearTimeout(frontTimer);
+  frontTimer = setTimeout(async () => {
+    try {
+      await api('/api/layout/front', { method: 'POST', body: { degrees: front } });
+      status(`Front of the tree set to ${front}°`, 'ok');
+      if (lastRendered) await renderPreview(lastRendered.scene, lastRendered.what);
+    } catch (e) { status(e.message, 'err'); }
+  }, 300);
+}
+
+// The view's yaw uses the same rotation as Layout.facing: at yaw a, the side at a faces the viewer.
+const yawDegrees = () => ((view.yaw * 180 / Math.PI) % 360 + 360) % 360;
 
 // ---------- canvas ----------
 const canvas = $('canvas'), ctx = canvas.getContext('2d');
@@ -320,22 +713,41 @@ canvas.addEventListener('wheel', e => {
   needsDraw = true;
 }, { passive: false });
 
+// Screen position and depth of a point, for the current view.
+function toScreen(x, y, z) {
+  const W = canvas.width, H = canvas.height, scale = Math.min(W, H) * 0.8 * view.zoom;
+  const cy = Math.cos(view.yaw), sy = Math.sin(view.yaw), cp = Math.cos(view.pitch), sp = Math.sin(view.pitch);
+  const x1 = x * cy - z * sy, z1 = x * sy + z * cy;
+  return [W / 2 + x1 * scale, H / 2 - (y * cp - z1 * sp) * scale, y * sp + z1 * cp];
+}
+
 function project() {
   const W = canvas.width, H = canvas.height;
   const key = `${view.yaw},${view.pitch},${view.zoom},${W},${H},${layout.length}`;
   if (proj && key === projKey) return proj;
-  const n = layout.length, scale = Math.min(W, H) * 0.8 * view.zoom;
-  const cy = Math.cos(view.yaw), sy = Math.sin(view.yaw), cp = Math.cos(view.pitch), sp = Math.sin(view.pitch);
-  const sx = new Float32Array(n), syy = new Float32Array(n), z = new Float32Array(n);
-  layout.forEach((p, i) => {
-    const x1 = p.x * cy - p.z * sy, z1 = p.x * sy + p.z * cy;
-    sx[i] = W / 2 + x1 * scale;
-    syy[i] = H / 2 - (p.y * cp - z1 * sp) * scale;
-    z[i] = p.y * sp + z1 * cp;
-  });
+  const n = layout.length;
+  const sx = new Float32Array(n), sy = new Float32Array(n), z = new Float32Array(n);
+  layout.forEach((p, i) => { [sx[i], sy[i], z[i]] = toScreen(p.x, p.y, p.z); });
   const order = Uint32Array.from({ length: n }, (_, i) => i).sort((a, b) => z[a] - z[b]);
   projKey = key;
-  return proj = { sx, sy: syy, z, order };
+  return proj = { sx, sy, z, order };
+}
+
+// An arrow on the floor from the trunk towards the front of the tree.
+function drawFrontMarker(dpr) {
+  const a = front * Math.PI / 180, dx = Math.sin(a), dz = Math.cos(a);
+  const floor = Math.min(...layout.map(p => p.y), 0) - 0.03;
+  const at = (r, side = 0) => toScreen(dx * r + dz * side, floor, dz * r - dx * side);
+  const [x0, y0] = at(0.06), [x1, y1] = at(0.4), [lx, ly] = at(0.33, 0.05), [rx, ry] = at(0.33, -0.05), [tx, ty] = at(0.48);
+  ctx.globalCompositeOperation = 'source-over';
+  ctx.globalAlpha = 0.85;
+  ctx.strokeStyle = ctx.fillStyle = '#e8b04a';
+  ctx.lineWidth = 2 * dpr;
+  ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(x1, y1); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(lx, ly); ctx.lineTo(x1, y1); ctx.lineTo(rx, ry); ctx.stroke();
+  ctx.font = `600 ${11 * dpr}px system-ui, sans-serif`;
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.fillText('FRONT', tx, ty);
 }
 
 function draw(f) {
@@ -346,6 +758,7 @@ function draw(f) {
   ctx.globalCompositeOperation = 'source-over';
   ctx.globalAlpha = 1;
   ctx.clearRect(0, 0, W, H);
+  if (layout.length) drawFrontMarker(dpr);
   ctx.globalCompositeOperation = 'lighter';
   const dot = (x, y, r) => { ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fill(); };
 
@@ -409,8 +822,9 @@ $('off').onclick = () => busy($('off'), '…', async () => {
 });
 
 // ---------- wiring ----------
-$('addLayer').onclick = () => addLayer();
-$('render').onclick = () => busy($('render'), 'Rendering…', renderPreview);
+$('addLayer').onclick = () => { addLayer(); redrawLayers(); };
+$('combine').onchange = showCombine;
+$('render').onclick = () => busy($('render'), 'Rendering…', () => renderPreview(currentScene(), 'scene'));
 $('upload').onclick = () => busy($('upload'), 'Uploading…', uploadMovie);
 $('loadLayout').onclick = () => busy($('loadLayout'), 'Loading…', loadLayout);
 $('layoutSource').onchange = showTreeOpts;
@@ -422,18 +836,43 @@ $('saveScene').onclick = () => busy($('saveScene'), 'Saving…', async () => {
   status(`Saved "${name}"`, 'ok');
 });
 
+$('newDesign').onclick = () => { openDesign({ name: '', layer: newLayer() }); status('New design', 'ok'); };
+$('previewDesign').onclick = () => busy($('previewDesign'), 'Rendering…', previewDesign);
+$('saveDesign').onclick = () => busy($('saveDesign'), 'Saving…', saveDesign);
+$('addDesignToScene').onclick = addDesignToScene;
+$('livePreview').onchange = () => previewDesignSoon(0);
+
+$('front').oninput = () => setFront(Number($('front').value));
+$('frontValue').onchange = () => setFront(Number($('frontValue').value));
+$('frontFromView').onclick = () => setFront(yawDegrees());
+$('lookAtFront').onclick = () => {
+  spinEl.checked = false;
+  view.yaw = front * Math.PI / 180; view.pitch = 0.35; view.zoom = Math.min(view.zoom, 1.1);
+  needsDraw = true;
+};
+
 (async function init() {
   try {
     resize();
     const json = async (path) => (await api(path)).json();
-    const [desc, l, cfg] = await Promise.all([json('/api/effects'), json('/api/layout'), json('/api/device'), refreshScenes()]);
-    ({ effects, frames: frameLimits } = desc);
+    const [desc, l, cfg, designs] = await Promise.all(
+      [json('/api/effects'), json('/api/layout'), json('/api/device'), json('/api/designs'), refreshScenes()]);
+    ({ effects, frames: frameLimits, blend_modes: blendModes } = desc);
+    library = designs;
     setLayout(l.coordinates, l.source);
+    showFront(l.front);
     fillDevice(cfg);
-    // default scene: two sweeps blended together
-    addLayer({ effect: 'sweep', params: { order: 'y' } });
-    addLayer({ effect: 'sweep', params: { order: 'x', color: '#00ff00' } });
-    await renderPreview();
+    design = { name: '', layer: newLayer() };
+    $('designName').value = '';
+    drawDesigner();
+    drawLibrary();
+    // default scene: candy cane spiral with snow falling over it
+    const pick = (name) => library.find(d => d.name === name);
+    if (pick('Candy cane')) addLayer({ ...pick('Candy cane').layer });
+    if (pick('Snowfall')) addLayer({ ...pick('Snowfall').layer, blend: 'over' });
+    if (!$('layers').children.length) addLayer();
+    showCombine();
+    await renderPreview(currentScene(), 'scene');
   } catch (e) { status(e.message, 'err'); }
   requestAnimationFrame(tick);
 })();

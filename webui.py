@@ -16,15 +16,15 @@ from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import FileResponse, JSONResponse, Response
 from pydantic import BaseModel, Field
 
+from designs import Design
 from device import Device, DeviceError, Mode
 from effects import describe_effects
 from layout import Layout
-from scene import DEFAULT_FPS, DEFAULT_FRAMES, MAX_FPS, MAX_FRAMES, SavedScene, Scene
+from scene import DEFAULT_FPS, DEFAULT_FRAMES, MAX_FPS, MAX_FRAMES, SavedScene, Scene, describe_blend_modes
 from studio import Studio
 
 ROOT = Path(__file__).parent
 WEB_DIR = ROOT / "web"
-SCENES_DIR = ROOT / "scenes"
 
 
 class DeviceConfig(BaseModel):
@@ -36,6 +36,10 @@ class LayoutRequest(BaseModel):
     source: Literal["tree", "device"] = "tree"
     leds: int = Field(250, ge=1, le=2000)
     seed: int | None = None
+
+
+class FrontRequest(BaseModel):
+    degrees: float = Field(ge=-360, le=720)
 
 
 class UploadRequest(BaseModel):
@@ -67,6 +71,7 @@ def create_app(studio: Studio, device: Device) -> FastAPI:
             "frames": {"default": DEFAULT_FRAMES, "max": MAX_FRAMES},
             "fps": {"default": DEFAULT_FPS, "max": MAX_FPS},
             "effects": describe_effects(),
+            "blend_modes": describe_blend_modes(),
         }
 
     @app.get("/api/device")
@@ -93,13 +98,20 @@ def create_app(studio: Studio, device: Device) -> FastAPI:
     @app.get("/api/layout")
     def get_layout():
         """Coordinates come normalised: centred, longest side spanning -0.5..0.5."""
-        return {"source": studio.layout_source, "coordinates": studio.layout.to_points(normalised=True)}
+        return {"source": studio.layout_source, "front": studio.front,
+                "coordinates": studio.layout.to_points(normalised=True)}
 
     @app.post("/api/layout")
     def set_layout(req: LayoutRequest):
         layout = device.layout() if req.source == "device" else Layout.tree(req.leds, seed=req.seed)
         studio.use_layout(layout, req.source)
         return get_layout()
+
+    @app.post("/api/layout/front")
+    def set_front(req: FrontRequest):
+        """Where the front of the tree is, in degrees (see Layout.facing). Applies to the next preview."""
+        studio.set_front(req.degrees)
+        return {"front": studio.front}
 
     @app.post("/api/preview")
     def preview(scene: Scene):
@@ -145,6 +157,26 @@ def create_app(studio: Studio, device: Device) -> FastAPI:
             raise HTTPException(400, str(e)) from e
         return {"ok": True}
 
+    @app.get("/api/designs")
+    def list_designs():
+        return [d.model_dump() for d in studio.designs()]
+
+    @app.post("/api/designs")
+    def save_design(design: Design):
+        try:
+            studio.save_design(design)
+        except ValueError as e:
+            raise HTTPException(400, str(e)) from e
+        return {"ok": True}
+
+    @app.delete("/api/designs/{name}")
+    def delete_design(name: str):
+        try:
+            studio.delete_design(name)
+        except ValueError as e:
+            raise HTTPException(400, str(e)) from e
+        return {"ok": True}
+
     return app
 
 
@@ -161,4 +193,4 @@ if __name__ == "__main__":
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8000)
     args = parser.parse_args()
-    uvicorn.run(create_app(Studio(SCENES_DIR), Device()), host=args.host, port=args.port)
+    uvicorn.run(create_app(Studio(ROOT), Device()), host=args.host, port=args.port)

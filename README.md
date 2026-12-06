@@ -48,14 +48,21 @@ uv run webui.py            # then open http://localhost:8000
 uv run webui.py --host 0.0.0.0 --port 8080   # reachable from other devices on your LAN
 ```
 
-- **Scene**: stack one or more effect layers (colour sweep, rainbow plane, rainbow chase, Perlin rainbow, comets), each with its own parameters. Layers are either blended (brightest channel wins; shorter layers loop) or played in sequence. Brightness and FPS are part of the scene.
+- **Scene** tab: stack one or more layers. Each layer is either picked from the design library or designed in place (twinkle, sparkle, breathe, waves, colour wipe, spiral, fire, snowfall, colour sweep, rainbow plane, rainbow chase, Perlin rainbow, comets). Layers either **blend together** or **play in sequence**:
+  - *Blend*: layers stack in list order like in an image editor. The first is the base, and each later layer goes on top with its own blend mode and opacity: Lighten, Add, Screen, Cover (lit LEDs cover what's below), Replace, Multiply (tint), Mask (show below only where lit), Darken, Subtract, Difference. Every layer loops over the longest layer's length. Use ↑ ↓ to reorder.
+  - *Sequence*: layers play one after another with an optional crossfade, including from the last back to the first, so the movie still loops seamlessly.
+  Brightness and FPS are part of the scene. ✎ opens a layer in the designer.
+- **Designer** tab: build one effect with a live preview, then save it to the **library** or add it to the scene. The library starts with built-in designs (candy cane, Christmas twinkle, fire, snowfall, ocean waves, …); built-ins can be opened and saved under a new name. Saved designs go in `library/`.
+- **Seamless loops**: the lights repeat a movie forever, so every effect is timed to loop perfectly over its *loop length*: speeds are rounded a little so a whole number of cycles fits, and random effects repeat the same pattern each loop. No jump when the movie starts over.
+- **Directions**: effects that travel through the tree are pointed with icons (bottom → top, left → right, back → front, diagonal, centre → outside, along the string, random).
+- **Front of the tree**: under *LED layout*, set which side is the front (turn the 3D view to face it and click *Use current view*, or use the slider). Directions are measured from the front, and the 3D view marks it with an arrow. It's saved in `studio.json` and `main.py` uses it too (or pass `--front DEGREES`).
 - **Preview**: *Render preview* generates the movie on the server and plays it on a rotatable 3D view (drag to rotate, scroll to zoom, scrub through frames).
 - **Upload**: sends exactly the movie you previewed to the device and switches it to movie mode.
 - **Device**: set the IP/MAC or use *Discover*; settings are saved to `device_config.json` (shared with `main.py`). *Status* and *Lights off* talk to the device directly.
 - **LED layout**: preview against a random tree (choose LED count and seed) or fetch the real 3D layout from the device, so effects that depend on position match your installation.
-- **Saved scenes**: stored as JSON in `scenes/`.
+- **Saved scenes**: stored as JSON in `scenes/`. A layer picked from the library is a copy, so changing or deleting the design later doesn't change saved scenes.
 
-New effects are added in `effects.py`: write a generator and decorate it with `@effect(...)`, declaring its parameters; the UI builds the form automatically.
+New effects are added in `effects.py`: write a generator and decorate it with `@effect(...)`, declaring its parameters; the UI builds the form automatically. New built-in designs go in `designs.py`.
 
 ---
 

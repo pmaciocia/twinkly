@@ -2,7 +2,7 @@ import numpy as np
 import pytest
 
 import effects
-from effects import EFFECTS, describe_effects, effect, int_param, render_effect, validate_params
+from effects import EFFECTS, cycles_per_loop, describe_effects, effect, int_param, render_effect, validate_params
 from layout import Layout
 
 LAYOUT = Layout.tree(30, seed=1)
@@ -30,11 +30,37 @@ def scratch_effect():
 
 
 @pytest.mark.parametrize("key", list(EFFECTS))
-def test_every_effect_renders_rgbw_frames_for_every_led(key):
+def test_every_effect_renders_exactly_the_frames_asked_for(key):
     movie = render_effect(LAYOUT, key, {}, 20, rng())
     assert movie.dtype == np.uint8
-    assert movie.shape[1:] == (len(LAYOUT), 4)
-    assert 1 <= len(movie) <= 20
+    assert movie.shape == (20, len(LAYOUT), 4)
+
+
+@pytest.mark.parametrize("frames", [1, 7, 97, 600])
+@pytest.mark.parametrize("key", list(EFFECTS))
+def test_every_effect_loops_without_a_jump(key, frames, monkeypatch):
+    # Play one frame past the end of the loop: it must be the first frame again.
+    monkeypatch.setattr(effects, "_loop", lambda frames: np.arange(frames + 1) / frames)
+    layout = Layout.tree(80, seed=2)
+    params = validate_params(key, {})
+    params.pop("order", None)
+    source = EFFECTS[key].run(len(layout) if EFFECTS[key].strip else layout, rng(3), frames, **params)
+    played = [np.clip(np.asarray(f, dtype=float), 0, 255).copy() for f in source]
+    assert len(played) == frames + 1
+    assert np.abs(played[frames] - played[0]).max() <= 1  # allows float rounding
+
+
+@pytest.mark.parametrize("frames", [1, 2, 7])
+@pytest.mark.parametrize("key", list(EFFECTS))
+def test_very_short_loops_still_render(key, frames):
+    assert len(render_effect(LAYOUT, key, {}, frames, rng())) == frames
+
+
+def test_cycles_per_loop_rounds_to_whole_cycles_keeping_direction():
+    assert cycles_per_loop(1, 64, 600) == 9         # 600 / 64 = 9.4
+    assert cycles_per_loop(-1, 64, 600) == -9
+    assert cycles_per_loop(0.001, 64, 600) == 1     # slow, but still moves
+    assert cycles_per_loop(0, 64, 600) == 0
 
 
 @pytest.mark.parametrize("key", list(EFFECTS))
@@ -45,24 +71,19 @@ def test_same_seed_gives_the_same_movie(key):
     assert np.array_equal(a, b)
 
 
-def test_finite_effects_stop_before_the_frame_limit():
-    movie = render_effect(LAYOUT, "sweep", {"loops": 1, "width": 1}, 5000, rng())
-    assert len(movie) < 5000
-
-
 def test_values_are_clamped_not_wrapped(scratch_effect):
     @scratch_effect("too_bright", "Too bright", "")
-    def too_bright(n, rng):
+    def too_bright(n, rng, frames):
         yield np.full((n, 4), 300.0)
         yield np.full((n, 4), -20.0)
 
-    movie = render_effect(LAYOUT, "too_bright", {"order": "index"}, 10, rng())
+    movie = render_effect(LAYOUT, "too_bright", {"order": "index"}, 2, rng())
     assert (movie[0] == 255).all() and (movie[1] == 0).all()
 
 
 def test_strip_effects_are_mapped_through_the_order(scratch_effect):
     @scratch_effect("ramp", "Ramp", "")
-    def ramp(n, rng):
+    def ramp(n, rng, frames):
         values = np.zeros((n, 4))
         values[:, 0] = np.arange(n)  # red rises along the walk
         yield values
@@ -74,11 +95,20 @@ def test_strip_effects_are_mapped_through_the_order(scratch_effect):
 
 def test_wrong_frame_shape_is_an_error(scratch_effect):
     @scratch_effect("broken", "Broken", "")
-    def broken(n, rng):
+    def broken(n, rng, frames):
         yield np.zeros((n + 1, 4))
 
     with pytest.raises(RuntimeError):
         render_effect(LAYOUT, "broken", {"order": "index"}, 1, rng())
+
+
+def test_too_few_frames_is_an_error(scratch_effect):
+    @scratch_effect("short", "Short", "")
+    def short(n, rng, frames):
+        yield np.zeros((n, 4))
+
+    with pytest.raises(RuntimeError, match="1 frames, expected 5"):
+        render_effect(LAYOUT, "short", {"order": "index"}, 5, rng())
 
 
 def test_comets_overlap_saturates_instead_of_wrapping(monkeypatch):
@@ -88,8 +118,8 @@ def test_comets_overlap_saturates_instead_of_wrapping(monkeypatch):
 
 
 def test_params_get_defaults_types_and_limits():
-    params = validate_params("sweep", {"width": "999", "white": -4})
-    assert params == {"order": "y", "width": 200, "color": "#ff0000", "white": 0, "loops": 2}
+    params = validate_params("sweep", {"width": "999", "white": -4, "loops": 3})
+    assert params == {"order": "y", "width": 200, "color": "#ff0000", "white": 0, "speed": 1}
 
 
 @pytest.mark.parametrize("raw", [{"color": "red"}, {"order": "sideways"}, {"width": "wide"}])

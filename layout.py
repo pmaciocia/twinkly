@@ -2,6 +2,10 @@
 
 A Layout is immutable. LED i is the i-th LED on the physical string, so a
 Layout's index is the same index frames and movies use.
+
+y is up. The **front** of the tree is the side people look at: `facing(deg)`
+turns the layout so its front faces +z. After that, x runs left to right as
+seen from the front and z runs back to front.
 """
 
 from __future__ import annotations
@@ -66,6 +70,17 @@ class Layout:
         lo, hi = self.coords.min(axis=0), self.coords.max(axis=0)
         span = (hi - lo).max() or 1.0
         return (self.coords - (lo + hi) / 2) / span
+
+    def facing(self, front_degrees: float) -> Layout:
+        """This layout turned about the vertical axis so the side at `front_degrees`
+        faces +z. The angle is measured from +z towards +x, as seen from above,
+        so the front direction is (sin a, 0, cos a)."""
+        if front_degrees % 360 == 0:
+            return self
+        a = math.radians(front_degrees)
+        c, s = math.cos(a), math.sin(a)
+        x, y, z = self.coords.T
+        return Layout(np.column_stack([x * c - z * s, y, x * s + z * c]))
 
     def axis_position(self, axis: str) -> np.ndarray:
         """Each LED's position along `axis`, 0 at the lowest LED and 1 at the highest."""

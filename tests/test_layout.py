@@ -63,3 +63,21 @@ def test_every_order_is_a_permutation(kind):
 def test_unknown_order_is_rejected():
     with pytest.raises(ValueError):
         Layout.tree(5, seed=1).order("sideways")
+
+
+def test_facing_turns_the_front_towards_plus_z():
+    front_at_90 = Layout.from_points([{"x": 1, "y": 0, "z": 0}, {"x": 0, "y": 1, "z": 0}])
+    turned = front_at_90.facing(90)
+    assert np.allclose(turned.coords, [[0, 0, 1], [0, 1, 0]])
+
+
+def test_facing_changes_which_way_is_left_to_right():
+    layout = Layout.from_points([{"x": 0, "y": 0, "z": -1}, {"x": 0, "y": 0, "z": 1}])
+    # seen from +x, the LED at z=+1 is on the left
+    assert layout.facing(90).order("x").tolist() == [1, 0]
+    assert layout.facing(0).order("x").tolist() == [0, 1]
+
+
+def test_facing_zero_is_the_same_layout():
+    layout = Layout.tree(10, seed=1)
+    assert layout.facing(0) is layout and layout.facing(360) is layout

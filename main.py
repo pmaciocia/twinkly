@@ -3,6 +3,7 @@
     uv run main.py                         # preview two blended sweeps on a random tree
     uv run main.py --layout device --output upload
     uv run main.py --scene scenes/my_scene.json --output stream
+    uv run main.py --front 90               # the front of the tree is at 90 degrees
 """
 
 import argparse
@@ -12,6 +13,9 @@ from device import Device, DeviceError, DeviceStream, DeviceUpload
 from display import PygamePreview
 from layout import Layout
 from scene import Layer, SavedScene, Scene
+from studio import Settings
+
+SETTINGS_FILE = Path(__file__).parent / "studio.json"
 
 
 def default_scene() -> Scene:
@@ -27,6 +31,8 @@ def main():
     parser.add_argument("--scene", type=Path, help="a scene saved from the web UI (default: two sweeps)")
     parser.add_argument("--layout", choices=["tree", "device"], default="tree", help="LED positions to render against")
     parser.add_argument("--seed", type=int, help="seed for the random tree and for effects")
+    parser.add_argument("--front", type=float,
+                        help="where the front of the tree is, in degrees (default: as set in the web UI)")
     parser.add_argument("--output", choices=["preview", "upload", "stream"], default="preview")
     parser.add_argument("--name", default="scene", help="movie name when uploading")
     args = parser.parse_args()
@@ -35,7 +41,8 @@ def main():
     try:
         layout = device.layout() if args.layout == "device" else Layout.tree(seed=args.seed)
         scene = SavedScene.model_validate_json(args.scene.read_text()).scene if args.scene else default_scene()
-        movie = scene.render(layout, seed=args.seed)
+        front = Settings.load(SETTINGS_FILE).front if args.front is None else args.front
+        movie = scene.render(layout.facing(front), seed=args.seed)
         sinks = {
             "preview": lambda: PygamePreview(layout),
             "upload": lambda: DeviceUpload(device, args.name),

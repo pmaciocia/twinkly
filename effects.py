@@ -14,7 +14,10 @@ This module owns the frame contract, so effects don't have to:
   values indexed by LED.
 - Values may be any numbers: they are clamped to 0..255 here. Effects may
   reuse one buffer between frames.
-- Effects may be finite or infinite; rendering stops at the frame count.
+- Effects loop: they are also given `frames`, the loop length, and yield
+  exactly that many frames, timed so the last flows into the first without a
+  jump (see "loop timing"). The movie repeats on the lights, so this is what
+  makes it seamless.
 - All randomness comes from the `rng` (a numpy Generator) passed in.
 """
 
@@ -26,7 +29,7 @@ from itertools import islice
 from typing import Callable
 
 import numpy as np
-from noise import pnoise1
+from noise import pnoise3
 
 from layout import ORDERS, Layout
 
@@ -56,16 +59,23 @@ def effect(key, label, description, *params, strip=True, order_default="y"):
 # --- parameter specs ----------------------------------------------------------
 
 def order_param(default="y"):
-    return select_param("order", "LED order", ORDERS, default,
-                        help="How LEDs are ordered before the effect runs (y = bottom to top).")
+    return direction_param("order", "Direction", ORDERS, default,
+                           help="Which way the effect travels through the tree, as seen from its front.")
 
 
-def int_param(name, label, default, lo, hi):
-    return {"name": name, "label": label, "type": "int", "default": default, "min": lo, "max": hi}
+def direction_param(name, label, options, default, help=None):
+    """A select the UI draws as direction icons (one per order or axis)."""
+    return {**select_param(name, label, options, default, help), "widget": "direction"}
 
 
-def float_param(name, label, default, lo, hi, step):
-    return {"name": name, "label": label, "type": "float", "default": default, "min": lo, "max": hi, "step": step}
+def int_param(name, label, default, lo, hi, help=None):
+    spec = {"name": name, "label": label, "type": "int", "default": default, "min": lo, "max": hi}
+    return {**spec, "help": help} if help else spec
+
+
+def float_param(name, label, default, lo, hi, step, help=None):
+    spec = {"name": name, "label": label, "type": "float", "default": default, "min": lo, "max": hi, "step": step}
+    return {**spec, "help": help} if help else spec
 
 
 def select_param(name, label, options, default, help=None):
@@ -115,19 +125,19 @@ def describe_effects() -> dict:
 
 def render_effect(layout: Layout, effect_key: str, params: dict, frames: int,
                   rng: np.random.Generator) -> np.ndarray:
-    """Render up to `frames` frames as a (frames, leds, 4) uint8 RGBW array."""
+    """Render one seamless loop of `frames` frames as a (frames, leds, 4) uint8 RGBW array."""
     params = validate_params(effect_key, params)
     eff = EFFECTS[effect_key]
     n = len(layout)
     if eff.strip:
         order = layout.order(params.pop("order"), rng)
-        source = eff.run(n, rng, **params)
+        source = eff.run(n, rng, frames, **params)
     else:
         order = None
-        source = eff.run(layout, rng, **params)
+        source = eff.run(layout, rng, frames, **params)
     rendered = [_pack(values, n, order, eff.key) for values in islice(source, frames)]
-    if not rendered:
-        raise ValueError(f"{eff.label} produced no frames")
+    if len(rendered) != frames:
+        raise RuntimeError(f"Effect {eff.key} yielded {len(rendered)} frames, expected {frames}")
     return np.stack(rendered)
 
 
@@ -141,6 +151,44 @@ def _pack(values, n, order, key):
     frame = np.empty_like(packed)
     frame[order] = packed
     return frame
+
+
+# --- loop timing --------------------------------------------------------------
+# Effects are periodic over the loop: they work from the frame's place in the
+# loop, and round their speeds to a whole number of cycles per loop.
+
+def cycles_per_loop(per_frame, period, frames, minimum=1):
+    """The whole number of `period`s per loop closest to moving `per_frame` each
+    frame. Keeps the sign; at least `minimum` unless `per_frame` is 0."""
+    if per_frame == 0:
+        return 0
+    count = max(minimum, round(abs(per_frame) * frames / period))
+    return count if per_frame > 0 else -count
+
+
+def _loop(frames):
+    """Each frame's place in the loop, 0 <= t < 1. Effects take their timing
+    from this alone, so frame t=1 would be frame t=0 again."""
+    return np.arange(frames) / frames
+
+
+def _frame_index(t, frames):
+    """Which frame of the loop t is, for effects that keep per-frame data."""
+    return int(round(t * frames)) % frames
+
+
+def _triangle(x):
+    """0 -> 1 -> 0 once per unit of x."""
+    return 1 - np.abs(1 - 2 * np.mod(x, 1.0))
+
+
+def _bounce(n, width, speed, frames):
+    """Centre positions, one per frame, of a band of `width` going from just
+    below the strip to just above it and back, a whole number of times per loop
+    at about `speed` LEDs per frame."""
+    lower, upper = -(width + 5), n + width + 5
+    trips = cycles_per_loop(speed, 2 * (upper - lower), frames)
+    return lower + (upper - lower) * _triangle(trips * _loop(frames))
 
 
 # --- the effects --------------------------------------------------------------
@@ -169,42 +217,43 @@ def _hex_to_rgb(value):
     return [int(value[i:i + 2], 16) for i in (1, 3, 5)]
 
 
-def _bounce(n, width, loops):
-    """Centre positions of a band of `width` bouncing between both ends of the
-    strip (and just past them), `loops` times."""
-    pos, step, done = -width, 1, 0
-    lower, upper = -(width + 5), n + width + 5
-    while done < loops:
-        yield pos
-        pos += step
-        if pos >= upper or pos <= lower:
-            done += 1
-            step = -step
+def _rgbw(color, white=0):
+    return np.array([*_hex_to_rgb(color), white], dtype=float)
+
+
+def _smooth_bands(t, edge):
+    """0..1 for each phase t (1 per cycle): half of each cycle near 0, half near 1.
+    `edge` 1 gives a sine-smooth blend, 0 hard-edged stripes."""
+    s = (1 - np.cos(2 * np.pi * t)) / 2
+    return np.clip((s - 0.5) / max(edge, 0.01) + 0.5, 0, 1)
+
+
+SPEED_HELP = "Rounded a little so the effect loops without a jump."
 
 
 @effect("sweep", "Colour sweep", "A single coloured band sweeps back and forth.",
         int_param("width", "Band width", 30, 1, 200),
         color_param("color", "Colour", "#ff0000"),
         int_param("white", "White", 0, 0, 255),
-        int_param("loops", "Loops", 2, 1, 50))
-def sweep(n, rng, *, width, color, white, loops):
-    rgbw = np.array([*_hex_to_rgb(color), white], dtype=float)
+        float_param("speed", "Speed (LEDs per frame)", 1, 0.05, 20, 0.05, help=SPEED_HELP))
+def sweep(n, rng, frames, *, width, color, white, speed):
+    rgbw = _rgbw(color, white)
     leds = np.arange(n)
-    for pos in _bounce(n, width, loops):
+    for pos in _bounce(n, width, speed, frames):
         intensity = np.clip(1 - np.abs(pos - leds) / width, 0, None)
         yield intensity[:, None] * rgbw
 
 
 @effect("rainbow_plane", "Rainbow plane", "A rainbow-striped plane moves through the 3D layout.",
-        select_param("axis", "Axis", ("y", "x", "z"), "y"),
+        direction_param("axis", "Direction", ("y", "x", "z"), "y"),
         int_param("width", "Width", 50, 1, 250),
-        int_param("loops", "Loops", 2, 1, 50),
+        float_param("speed", "Speed (LEDs per frame)", 1, 0.05, 20, 0.05, help=SPEED_HELP),
         strip=False)
-def rainbow_plane(layout, rng, *, axis, width, loops):
+def rainbow_plane(layout, rng, frames, *, axis, width, speed):
     n = len(layout)
     coord = layout.axis_position(axis) * (n - 1)  # width is measured in LEDs
     frame = np.zeros((n, 4))
-    for pos in _bounce(n, width, loops):
+    for pos in _bounce(n, width, speed, frames):
         dist = np.abs(pos - coord)
         stripe = (dist / width * 2 * len(RAINBOW)).astype(int) % len(RAINBOW)
         frame[:, :3] = np.where((dist < width)[:, None], RAINBOW[stripe], 0)
@@ -212,43 +261,220 @@ def rainbow_plane(layout, rng, *, axis, width, loops):
 
 
 @effect("rainbow", "Rainbow chase", "Rainbow colours chase along the LEDs with random white sparkle.")
-def rainbow(n, rng):
+def rainbow(n, rng, frames):
     leds = np.arange(n)
     frame = np.zeros((n, 4))
-    offset = 0
-    while True:
-        frame[:, :3] = RAINBOW[(leds + offset) % len(RAINBOW)]
-        frame[:, 3] = rng.integers(0, 126, n)
+    steps = len(RAINBOW) * cycles_per_loop(1, len(RAINBOW), frames)  # about one LED per frame
+    white = rng.integers(0, 126, (frames, n))  # the same sparkle every loop
+    for t in _loop(frames):
+        frame[:, :3] = RAINBOW[(leds + round(t * steps)) % len(RAINBOW)]
+        frame[:, 3] = white[_frame_index(t, frames)]
         yield frame
-        offset = (offset + 1) % n
 
 
 @effect("perlin", "Perlin rainbow", "Smoothly drifting rainbow driven by Perlin noise.",
         float_param("scale", "Noise scale", 0.05, 0.001, 1, 0.005),
         float_param("speed", "Speed", 0.01, 0.001, 0.5, 0.001))
-def perlin(n, rng, *, scale, speed):
+def perlin(n, rng, frames, *, scale, speed):
     frame = np.zeros((n, 4))
-    offset = 0.0
-    while True:
-        noise = np.array([pnoise1(i * scale + offset, repeat=n) for i in range(n)])
+    # walk a circle through the noise, so the loop comes back to where it started
+    radius = speed * frames / (2 * np.pi)
+    base = rng.uniform(0, 100)
+    x = np.arange(n) * scale + base
+    for t in _loop(frames):
+        cy, cz = radius * np.cos(2 * np.pi * t), radius * np.sin(2 * np.pi * t)
+        noise = np.array([pnoise3(xi, cy, cz) for xi in x])
         frame[:, :3] = _rainbow_at((noise + 1) / 2)
         yield frame
-        offset += speed
 
 
 COMETS = 10
 
 
 @effect("comets", "Comets", "Random coloured points zip around the string.", order_default="index")
-def comets(n, rng):
-    pos = rng.uniform(0, n, COMETS)
-    speed = rng.uniform(-5, 5, COMETS)
+def comets(n, rng, frames):
+    start = rng.uniform(0, n, COMETS)
+    laps = np.array([cycles_per_loop(s, n, frames) for s in rng.uniform(-5, 5, COMETS)])
     size = rng.uniform(2, 20, COMETS)
     colour = rng.integers(0, 2, (COMETS, 4)).astype(float)  # each channel fully on or off
     leds = np.arange(n)
-    while True:
-        pos = (pos + speed) % n
+    for t in _loop(frames):
+        pos = (start + laps * n * t) % n
         gap = np.abs(pos.astype(int)[:, None] - leds)
         gap = np.minimum(gap, n - gap)  # distance around the ring
         intensity = 255 * np.clip(1 - gap / size[:, None], 0, None)  # (comets, leds)
         yield intensity.T @ colour  # overlapping comets add up; clamped on packing
+
+
+# --- Twinkly-style effects -------------------------------------------------------
+
+@effect("twinkle", "Twinkle", "LEDs fade in and out at random, like stars.",
+        color_param("color", "Colour", "#ffa040"),
+        color_param("color2", "Second colour", "#ffa040"),
+        int_param("white", "White", 40, 0, 255),
+        float_param("density", "Density", 0.4, 0.05, 1, 0.05),
+        float_param("speed", "Speed", 0.02, 0.002, 0.2, 0.002),
+        strip=False)
+def twinkle(layout, rng, frames, *, color, color2, white, density, speed):
+    n = len(layout)
+    palette = np.stack([_rgbw(color, white), _rgbw(color2, white)])
+    start = rng.uniform(0, 1, n)
+    twinkles = np.array([cycles_per_loop(s, 1, frames) for s in speed * rng.uniform(0.5, 1.5, n)])
+    # a colour for each twinkle in the loop, used again on the next loop
+    picks = rng.integers(0, 2, (n, twinkles.max()))
+    leds = np.arange(n)
+    for t in _loop(frames):
+        phase = start + twinkles * t
+        cycle = phase.astype(int) % twinkles
+        # each LED is lit for roughly `density` of its cycle, peaking mid-cycle
+        level = np.clip((np.sin(2 * np.pi * phase) - 1 + 2 * density) / (2 * density), 0, 1) ** 2
+        yield level[:, None] * palette[picks[leds, cycle]]
+
+
+@effect("sparkle", "Sparkle", "Quick flashes glitter over a steady background colour.",
+        color_param("color", "Background", "#0030a0"),
+        color_param("sparkle", "Sparkle colour", "#ffffff"),
+        int_param("white", "Sparkle white", 120, 0, 255),
+        float_param("rate", "Sparkles per frame (% of LEDs)", 2, 0.1, 20, 0.1),
+        float_param("fade", "Fade", 0.85, 0.5, 0.98, 0.01),
+        strip=False)
+def sparkle(layout, rng, frames, *, color, sparkle, white, rate, fade):
+    n = len(layout)
+    base, flash = _rgbw(color), _rgbw(sparkle, white)
+    flashes = rng.random((frames, n)) < rate / 100
+    level = np.zeros(n)
+    # play the loop once unseen, so sparkles from the end of the loop are still
+    # fading at its start
+    for flashing in flashes:
+        level *= fade
+        level[flashing] = 1
+    for t in _loop(frames):
+        level *= fade
+        level[flashes[_frame_index(t, frames)]] = 1
+        yield base * (1 - level[:, None]) + flash * level[:, None]
+
+
+@effect("breathe", "Breathe", "The whole tree fades smoothly between two colours.",
+        color_param("color", "Colour", "#ff0000"),
+        color_param("color2", "Second colour", "#000000"),
+        int_param("white", "White", 0, 0, 255),
+        int_param("period", "Frames per breath", 150, 10, 2000, help=SPEED_HELP),
+        strip=False)
+def breathe(layout, rng, frames, *, color, color2, white, period):
+    a, b = _rgbw(color, white), _rgbw(color2)
+    breaths = cycles_per_loop(1, period, frames)
+    frame = np.zeros((len(layout), 4))
+    for t in _loop(frames):
+        mix = (1 - np.cos(2 * np.pi * breaths * t)) / 2  # starts on the second colour
+        frame[:] = b * (1 - mix) + a * mix
+        yield frame
+
+
+@effect("waves", "Waves", "Bands of two colours roll through the tree. Edge 0 gives crisp stripes.",
+        color_param("color", "Colour", "#0040ff"),
+        color_param("color2", "Second colour", "#00e0ff"),
+        int_param("wavelength", "Wavelength (LEDs)", 60, 4, 1000),
+        float_param("speed", "Speed (LEDs per frame)", 1, -20, 20, 0.1, help=SPEED_HELP),
+        float_param("edge", "Edge softness", 1, 0, 1, 0.05))
+def waves(n, rng, frames, *, color, color2, wavelength, speed, edge):
+    a, b = _rgbw(color), _rgbw(color2)
+    leds = np.arange(n) / wavelength
+    passes = cycles_per_loop(speed, wavelength, frames)
+    for t in _loop(frames):
+        mix = _smooth_bands(leds - passes * t, edge)[:, None]
+        yield a * (1 - mix) + b * mix
+
+
+@effect("wipe", "Colour wipe", "Fills the tree with one colour, then the other, over and over.",
+        color_param("color", "Colour", "#ff0000"),
+        color_param("color2", "Second colour", "#00a000"),
+        float_param("speed", "Speed (LEDs per frame)", 3, 0.2, 50, 0.1, help=SPEED_HELP),
+        int_param("edge", "Soft edge (LEDs)", 10, 1, 200))
+def wipe(n, rng, frames, *, color, color2, speed, edge):
+    colours = [_rgbw(color), _rgbw(color2)]
+    leds = np.arange(n)
+    # an even number of wipes, so the loop ends on the colour it starts with
+    wipes = 2 * cycles_per_loop(speed, 2 * (n + edge), frames)
+    for t in _loop(frames):
+        i, part = divmod(wipes * t, 1)
+        old, new = colours[(int(i) + 1) % 2], colours[int(i) % 2]
+        mix = np.clip((part * (n + edge) - leds) / edge, 0, 1)[:, None]
+        yield old * (1 - mix) + new * mix
+
+
+@effect("spiral", "Spiral", "Stripes wind around the tree and turn, like a candy cane.",
+        color_param("color", "Colour", "#ff0000"),
+        color_param("color2", "Second colour", "#ffffff"),
+        int_param("white", "Second colour white", 60, 0, 255),
+        int_param("stripes", "Stripes", 2, 1, 12),
+        float_param("twists", "Turns top to bottom", 2, -8, 8, 0.25),
+        float_param("speed", "Speed (turns per frame)", 0.01, -0.1, 0.1, 0.001, help=SPEED_HELP),
+        float_param("edge", "Edge softness", 0.3, 0, 1, 0.05),
+        strip=False)
+def spiral(layout, rng, frames, *, color, color2, white, stripes, twists, speed, edge):
+    c = layout.normalised()
+    turn = np.arctan2(c[:, 0], c[:, 2]) / (2 * np.pi)  # 0 at the front, one turn around the tree
+    phase = stripes * (turn + twists * layout.axis_position("y"))
+    a, b = _rgbw(color), _rgbw(color2, white)
+    passes = cycles_per_loop(speed * stripes, 1, frames)  # stripes passing a point per loop
+    for t in _loop(frames):
+        mix = _smooth_bands(phase - passes * t, edge)[:, None]
+        yield a * (1 - mix) + b * mix
+
+
+FIRE = np.array([(0, 0, 0, 0), (110, 0, 0, 0), (255, 30, 0, 0), (255, 110, 0, 0),
+                 (255, 190, 20, 0), (255, 230, 90, 60)], dtype=float)
+
+
+@effect("fire", "Fire", "Flickering flames rise from the bottom of the tree.",
+        float_param("height", "Flame height", 0.8, 0.2, 2, 0.05),
+        float_param("speed", "Speed", 0.15, 0.02, 0.6, 0.01),
+        strip=False)
+def fire(layout, rng, frames, *, height, speed):
+    c = layout.normalised()
+    h = layout.axis_position("y")
+    # a few rising waves in random directions make smooth, flowing flicker
+    waves = 7
+    k = rng.normal(0, 1, (waves, 3)) * 9
+    k[:, 1] = -np.abs(k[:, 1]) - 4  # always travelling upwards
+    phase = rng.uniform(0, 2 * np.pi, waves)
+    cycles = np.array([cycles_per_loop(r, 1, frames) for r in speed * rng.uniform(0.6, 1.4, waves)])
+    shape = c @ k.T + phase  # (leds, waves)
+    for t in _loop(frames):
+        flicker = np.sin(shape + 2 * np.pi * cycles * t).sum(axis=1) / np.sqrt(waves)
+        heat = np.clip(1 - h / height + 0.35 * flicker, 0, 1) * (len(FIRE) - 1)
+        lo = heat.astype(int)
+        hi = np.minimum(lo + 1, len(FIRE) - 1)
+        blend = (heat - lo)[:, None]
+        yield FIRE[lo] * (1 - blend) + FIRE[hi] * blend
+
+
+@effect("snow", "Snowfall", "Snowflakes drift down through the tree.",
+        color_param("color", "Snow", "#ffffff"),
+        int_param("white", "Snow white", 120, 0, 255),
+        color_param("background", "Background", "#000818"),
+        int_param("flakes", "Flakes", 25, 1, 200),
+        float_param("size", "Flake size", 0.08, 0.02, 0.3, 0.01),
+        float_param("speed", "Fall speed", 0.008, 0.001, 0.05, 0.001, help=SPEED_HELP),
+        strip=False)
+def snow(layout, rng, frames, *, color, white, background, flakes, size, speed):
+    c = layout.normalised()
+    lo, hi = c.min(axis=0) - size, c.max(axis=0) + size  # flakes start and land out of sight
+    drop = hi[1] - lo[1]
+    falls = np.array([cycles_per_loop(s, drop, frames) for s in speed * rng.uniform(0.6, 1.4, flakes)])
+    start = rng.uniform(0, 1, flakes)
+    # where each flake falls, for each of its falls in the loop: the same again next loop
+    lanes = rng.uniform(lo[[0, 2]], hi[[0, 2]], (flakes, falls.max(), 2))
+    sway = rng.integers(1, 4, (flakes, 2))
+    sway_phase = rng.uniform(0, 2 * np.pi, (flakes, 2))
+    snow_colour, bg = _rgbw(color, white), _rgbw(background)
+    flake = np.zeros((flakes, 3))
+    every = np.arange(flakes)
+    for t in _loop(frames):
+        fall = start + falls * t
+        flake[:, 1] = hi[1] - drop * np.mod(fall, 1)
+        flake[:, [0, 2]] = (lanes[every, fall.astype(int) % falls]
+                            + size / 2 * np.sin(2 * np.pi * sway * t + sway_phase))
+        dist = np.linalg.norm(c[:, None, :] - flake[None, :, :], axis=2)  # (leds, flakes)
+        level = np.clip(1 - dist / size, 0, 1).max(axis=1)[:, None]
+        yield bg * (1 - level) + snow_colour * level

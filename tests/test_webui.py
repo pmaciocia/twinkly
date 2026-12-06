@@ -18,7 +18,7 @@ def net():
 
 @pytest.fixture
 def studio(tmp_path):
-    return Studio(tmp_path / "scenes", layout=Layout.tree(20, seed=1))
+    return Studio(tmp_path, layout=Layout.tree(20, seed=1))
 
 
 @pytest.fixture
@@ -89,3 +89,29 @@ def test_scenes_can_be_saved_listed_and_deleted(api):
 
 def test_scene_name_without_letters_is_400(api):
     assert api.post("/api/scenes", json={"name": "!!!", "scene": SCENE}).status_code == 400
+
+
+def test_design_library_can_be_listed_saved_and_deleted(api):
+    builtins = api.get("/api/designs").json()
+    assert builtins and all(d["builtin"] for d in builtins)
+
+    design = {"name": "Frosty", "layer": {"effect": "snow", "frames": 30, "params": {"flakes": 5}}}
+    assert api.post("/api/designs", json=design).status_code == 200
+    saved = api.get("/api/designs").json()[-1]
+    assert saved["name"] == "Frosty" and saved["layer"]["params"]["flakes"] == 5
+
+    assert api.delete("/api/designs/Frosty").status_code == 200
+    assert len(api.get("/api/designs").json()) == len(builtins)
+
+
+def test_builtin_designs_are_read_only(api):
+    name = api.get("/api/designs").json()[0]["name"]
+    assert api.delete(f"/api/designs/{name}").status_code == 400
+    res = api.post("/api/designs", json={"name": name, "layer": {"effect": "fire"}})
+    assert res.status_code == 400 and "built-in" in res.json()["detail"]
+
+
+def test_front_can_be_set_and_is_reported_with_the_layout(api):
+    assert api.get("/api/layout").json()["front"] == 0
+    assert api.post("/api/layout/front", json={"degrees": -90}).json() == {"front": 270}
+    assert api.get("/api/layout").json()["front"] == 270
