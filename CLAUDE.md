@@ -1,6 +1,6 @@
 # CLAUDE.md
 
-LED effects for a Twinkly Christmas tree: a web UI to design scenes, preview them in 3D and upload them to the lights. See `README.md` for features and `GLOSSARY.md` for the domain terms. Use the glossary's names (layout, order, effect, layer, design, scene, movie, sink, front) in code, docs and messages.
+LED effects for a Twinkly Christmas tree: a web UI to design scenes, preview them in 3D and upload them to the lights. See `README.md` for features and `GLOSSARY.md` for the domain terms. Use the glossary's names (layout, order, effect, layer, design, scene, movie, device, front) in code, docs and messages.
 
 ## Commands
 
@@ -8,7 +8,6 @@ LED effects for a Twinkly Christmas tree: a web UI to design scenes, preview the
 uv sync                      # install
 uv run pytest -q             # all tests (fast, no device needed)
 uv run webui.py              # web UI on http://localhost:8000
-uv run main.py               # render the default scene in a pygame window
 ```
 
 Run Python through `uv run python`, not the system `python3`.
@@ -22,7 +21,7 @@ The code is built from deep modules: each one has a small interface and keeps it
 - `scene.py`: the pydantic schema (`Layer`, `Scene`, `SavedScene`) and rendering. Validates everything when a scene is parsed. Owns the blend modes and the sequence crossfade.
 - `designs.py`: `Design` and the built-in library.
 - `movie.py`: rendered frames, the device byte order and the on-screen colour.
-- `device.py`: the Twinkly client, behind an injectable `connect` so tests use `tests/fakes.py`. Every failure becomes a `DeviceError` with a message fit to show the user.
+- `device.py`: the Twinkly client, behind an injectable `connect` so tests use `tests/fakes.py`. Every failure becomes a `DeviceError` with a message fit to show the user. `start_stream` streams in a background thread; anything else that changes what the lights show stops it first.
 - `studio.py`: the web UI's state. Holds previews and the front, and stores scenes in `scenes/`, designs in `library/` and settings in `studio.json`.
 - `webui.py`: thin FastAPI routes that parse the request, call the Studio or Device, and return the result.
 - `web/index.html`: the whole frontend in one file: plain JS, no build step. Effect forms are generated from the parameter specs at `/api/effects`.

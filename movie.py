@@ -1,14 +1,14 @@
-"""Movie: a rendered animation, its playback rate, and how it is played.
+"""Movie: a rendered animation and its playback rate.
 
-A Movie holds frames as RGBW values per LED and carries its own fps, so every
-sink plays it at the same speed. The device byte order ([w, r, g, b]) and the
+A Movie holds frames as RGBW values per LED and carries its own fps, so the
+3D preview, an upload and a stream all play it at the same speed. The device byte order ([w, r, g, b]) and the
 on-screen colour mix are known only here.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Iterator, Protocol
+from typing import Iterator
 
 import numpy as np
 
@@ -65,9 +65,3 @@ class Movie:
         """(frames, leds, 3) uint8 colours for drawing on a screen: white is added to r, g and b."""
         rgb = self.rgbw[..., :3].astype(np.uint16) + self.rgbw[..., 3:]
         return np.minimum(rgb, 255).astype(np.uint8)
-
-
-class Sink(Protocol):
-    """Somewhere a movie can be played: a preview window, the device, …"""
-
-    def play(self, movie: Movie) -> None: ...

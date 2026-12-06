@@ -1,8 +1,7 @@
 """Scene: layers of effects combined into one movie.
 
 The schema is declared once here and validates everything up front (effect
-names and parameters included), so the web UI, saved scenes and main.py all
-share it and rendering never sees a bad scene.
+names and parameters included), so the web UI and saved scenes share it and rendering never sees a bad scene.
 
 Layers combine in one of two ways:
 

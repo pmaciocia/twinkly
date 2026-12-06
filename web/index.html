@@ -28,6 +28,7 @@
   button:hover { border-color: var(--muted); }
   button.primary { background: var(--accent); color: #1a1406; border-color: var(--accent); font-weight: 600; }
   button.small { padding: 2px 8px; font-size: 12px; }
+  button#stream.on { border-color: var(--ok); color: var(--ok); }
   button:disabled { opacity: .5; cursor: default; }
   .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
   .grow { flex: 1; }
@@ -159,12 +160,15 @@
 
     <!-- ===== always visible ===== -->
     <section>
-      <h2>Upload to device</h2>
+      <h2>Play on the lights</h2>
       <label><span>Movie name</span><input id="movieName" type="text" value="scene" maxlength="32"></label>
       <div class="row" style="margin-top:8px">
         <button class="primary" id="upload" disabled>Upload preview</button>
-        <span class="muted" id="uploadHint">Render a preview first</span>
+        <button id="stream" disabled>Stream preview</button>
       </div>
+      <div class="muted" id="uploadHint" style="margin-top:6px">Render a preview first</div>
+      <div class="desc" style="margin-top:6px"><b>Upload</b> stores the movie on the lights, which keep playing it on their own.
+        <b>Stream</b> plays it live from here, looping until you stop it, and each new preview goes straight to the lights.</div>
     </section>
 
     <section>
@@ -636,6 +640,8 @@ async function renderPreview(scene, what) {
   frame = 0; needsDraw = true;
   $('scrub').max = movie.frames - 1;
   $('upload').disabled = false;
+  $('stream').disabled = false;
+  if (streaming) startStream().catch(e => status(e.message, 'err'));  // keep the lights showing the latest preview
   const secs = (movie.frames / Number($('fps').value)).toFixed(1);
   $('uploadHint').textContent = `${what}: ${movie.frames} frames · ${secs}s`;
   status(`Rendered ${what}`, 'ok');
@@ -648,7 +654,42 @@ async function uploadMovie() {
     movie_id: movie.id, name: $('movieName').value || 'scene', fps: Number($('fps').value),
   }});
   const r = await res.json();
+  showStreaming(false);  // the server stops streaming to upload
   status(`Uploaded "${$('movieName').value}" (${r.frames} frames) and playing`, 'ok');
+}
+
+// ---------- streaming ----------
+let streaming = false, streamPoll = null;
+
+function showStreaming(on) {
+  streaming = on;
+  $('stream').textContent = on ? '■ Stop streaming' : 'Stream preview';
+  $('stream').classList.toggle('on', on);
+  clearInterval(streamPoll);
+  if (on) streamPoll = setInterval(checkStream, 2000);  // notice if the stream dies (device unplugged, …)
+}
+
+async function startStream() {
+  if (!movie) return;
+  const r = await (await api('/api/stream', { method: 'POST', body: { movie_id: movie.id, fps: Number($('fps').value) } })).json();
+  showStreaming(r.streaming);
+  status(`Streaming ${lastRendered?.what || 'the preview'} to the lights`, 'ok');
+}
+
+async function stopStream() {
+  showStreaming(false);
+  await api('/api/stream', { method: 'DELETE' });
+  status('Stopped streaming', 'ok');
+}
+
+async function checkStream() {
+  try {
+    const r = await (await api('/api/stream')).json();
+    if (!r.streaming && streaming) {
+      showStreaming(false);
+      status(r.error || 'Streaming stopped', r.error ? 'err' : '');
+    }
+  } catch {}
 }
 
 // ---------- saved scenes ----------
@@ -956,6 +997,7 @@ function drawDevices() {
 function fillDevice(cfg) { $('ip').value = cfg.ip || ''; $('hw').value = cfg.hw || ''; }
 
 async function useDevice(dev) {
+  showStreaming(false);  // the server stops streaming when the device changes
   return (await api('/api/device', { method: 'POST', body: { ip: dev.ip, hw: dev.hw || '' } })).json();
 }
 
@@ -1001,6 +1043,7 @@ $('info').onclick = () => busy($('info'), '…', async () => {
 });
 $('off').onclick = () => busy($('off'), '…', async () => {
   await api('/api/device/mode/off', { method: 'POST' });
+  showStreaming(false);
   status('Lights off', 'ok');
 });
 
@@ -1022,6 +1065,12 @@ $('addLayer').onclick = () => { addLayer(); redrawLayers(); };
 $('combine').onchange = showCombine;
 $('render').onclick = () => busy($('render'), 'Rendering…', () => renderPreview(currentScene(), 'scene'));
 $('upload').onclick = () => busy($('upload'), 'Uploading…', uploadMovie);
+$('stream').onclick = async () => {
+  $('stream').disabled = true;
+  try { await (streaming ? stopStream() : startStream()); }
+  catch (e) { status(e.message, 'err'); }
+  finally { $('stream').disabled = !movie; }
+};
 $('loadLayout').onclick = () => busy($('loadLayout'), 'Loading…', loadLayout);
 $('layoutSource').onchange = showTreeOpts;
 $('saveScene').onclick = () => busy($('saveScene'), 'Saving…', async () => {
@@ -1059,6 +1108,7 @@ $('lookAtFront').onclick = () => {
     setLayout(l.coordinates, l.source);
     showFront(l.front);
     await restoreDevice(cfg);
+    try { showStreaming((await json('/api/stream')).streaming); } catch {}
     design = { name: '', layer: newLayer() };
     $('designName').value = '';
     drawDesigner();

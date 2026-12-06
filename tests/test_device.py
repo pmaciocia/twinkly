@@ -1,4 +1,5 @@
 import json
+import time
 
 import numpy as np
 import pytest
@@ -109,3 +110,60 @@ def test_mac_address_is_optional():
     d.configure("10.0.0.7", "")
     d.info()
     assert (net.clients[0].ip, net.clients[0].hw) == ("10.0.0.7", None)
+
+
+def wait_until(condition, timeout=2.0):
+    end = time.monotonic() + timeout
+    while not condition():
+        assert time.monotonic() < end, "timed out"
+        time.sleep(0.005)
+
+
+def test_background_stream_loops_until_stopped_then_turns_off():
+    net = FakeNetwork()
+    dev = device(net)
+    dev.start_stream(MOVIE)
+    client = net.clients[0]
+    wait_until(lambda: len(client.rt_frames) >= 7)  # more than two times round
+    assert dev.stream_status() == {"streaming": True, "error": None}
+    dev.stop_stream()
+    frames = list(MOVIE.device_frames())
+    assert client.rt_frames[:7] == (frames * 3)[:7]
+    assert client.calls[0] == ("set_mode", "rt") and client.calls[-1] == ("set_mode", "off")
+    assert dev.stream_status()["streaming"] is False
+
+
+def test_starting_a_stream_replaces_the_one_playing():
+    net = FakeNetwork()
+    dev = device(net)
+    dev.start_stream(MOVIE)
+    first = dev._stream[1]
+    dev.start_stream(MOVIE)
+    assert not first.is_alive() and dev.stream_status()["streaming"]
+    dev.stop_stream()
+
+
+@pytest.mark.parametrize("action", [
+    lambda d: d.upload(MOVIE),
+    lambda d: d.set_mode("off"),
+    lambda d: d.configure("10.0.0.2", ""),
+])
+def test_changing_what_the_lights_show_stops_the_stream(action):
+    dev = device()
+    dev.start_stream(MOVIE)
+    action(dev)
+    assert dev.stream_status()["streaming"] is False
+
+
+def test_a_stream_that_loses_the_device_reports_why():
+    net = FakeNetwork()
+    dev = device(net)
+    dev.start_stream(MOVIE)
+    net.clients[0].unreachable = True
+    wait_until(lambda: not dev.stream_status()["streaming"])
+    assert "Streaming stopped: Can't reach the device" in dev.stream_status()["error"]
+
+
+def test_a_stream_needs_a_device():
+    with pytest.raises(DeviceNotConfigured):
+        Device(None, connect=FakeNetwork()).start_stream(MOVIE)

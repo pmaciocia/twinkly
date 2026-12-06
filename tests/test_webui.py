@@ -131,3 +131,25 @@ def test_without_a_device_set_up_device_calls_explain_what_to_do(studio):
 def test_device_address_needs_an_ip_but_not_a_mac(api):
     assert api.post("/api/device", json={"ip": ""}).status_code == 400
     assert api.post("/api/device", json={"ip": " 10.0.0.9 "}).json() == {"ip": "10.0.0.9", "hw": ""}
+
+
+def test_a_preview_can_be_streamed_and_stopped(api, net):
+    movie_id = api.post("/api/preview", json=SCENE).headers["x-movie-id"]
+    assert api.post("/api/stream", json={"movie_id": movie_id, "fps": 60}).json() == {"streaming": True, "error": None}
+    assert api.get("/api/stream").json()["streaming"] is True
+    assert api.delete("/api/stream").json()["streaming"] is False
+    calls = [c[0] for c in net.clients[0].calls]
+    assert calls[0] == "set_mode" and "set_rt_frame_socket" in calls and net.clients[0].calls[-1] == ("set_mode", "off")
+
+
+def test_streaming_an_expired_preview_is_404(api):
+    assert api.post("/api/stream", json={"movie_id": "gone"}).status_code == 404
+
+
+def test_shutting_down_stops_the_stream(studio, net):
+    device = Device(None, connect=net)
+    device.configure("10.0.0.1", "aa:bb")
+    with TestClient(create_app(studio, device)) as client:
+        movie_id = client.post("/api/preview", json=SCENE).headers["x-movie-id"]
+        client.post("/api/stream", json={"movie_id": movie_id})
+    assert device.stream_status()["streaming"] is False

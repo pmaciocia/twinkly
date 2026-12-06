@@ -6,6 +6,7 @@ The routes only parse, call the Studio or Device, and serialise; build the
 app with `create_app(studio, device)`.
 """
 
+from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Literal
 
@@ -42,6 +43,11 @@ class FrontRequest(BaseModel):
     degrees: float = Field(ge=-360, le=720)
 
 
+class StreamRequest(BaseModel):
+    movie_id: str
+    fps: int | None = Field(None, ge=1, le=MAX_FPS)
+
+
 class UploadRequest(BaseModel):
     movie_id: str
     name: str = Field("scene", min_length=1, max_length=32)
@@ -49,7 +55,12 @@ class UploadRequest(BaseModel):
 
 
 def create_app(studio: Studio, device: Device) -> FastAPI:
-    app = FastAPI(title="Twinkly Scenes")
+    @asynccontextmanager
+    async def lifespan(app):
+        yield
+        device.stop_stream()  # don't leave the lights in realtime mode
+
+    app = FastAPI(title="Twinkly Scenes", lifespan=lifespan)
     app.add_middleware(GZipMiddleware)
 
     @app.exception_handler(DeviceError)
@@ -137,6 +148,24 @@ def create_app(studio: Studio, device: Device) -> FastAPI:
             movie = movie.with_fps(req.fps)
         stored = device.upload(movie, req.name)
         return {"ok": True, "movie": stored, "frames": movie.frames, "leds": movie.leds}
+
+    @app.get("/api/stream")
+    def stream_status():
+        return device.stream_status()
+
+    @app.post("/api/stream")
+    def start_stream(req: StreamRequest):
+        """Stream a preview to the lights, looping until stopped. Replaces any stream already playing."""
+        movie = studio.previewed(req.movie_id)
+        if movie is None:
+            raise HTTPException(404, "Preview expired, render it again before streaming")
+        device.start_stream(movie.with_fps(req.fps) if req.fps else movie)
+        return device.stream_status()
+
+    @app.delete("/api/stream")
+    def stop_stream():
+        device.stop_stream()
+        return device.stream_status()
 
     @app.get("/api/scenes")
     def list_scenes():

@@ -24,8 +24,6 @@ Domain terms used in this codebase. Code, docs and reviews use these names.
 
 **Movie** (`movie.py`): a rendered scene: `(frames, leds, 4)` RGBW plus its fps. Knows the device byte order (`[w, r, g, b]`, `rgbw_raw`) and the on-screen colour (white mixed into r, g, b).
 
-**Sink**: somewhere a movie is played: the pygame **preview** window, a device **upload** (stored on the lights and played there) or a device **stream** (realtime, frame by frame).
-
-**Device** (`device.py`): one Twinkly controller: its saved address (`device_config.json`), its client session and its errors. **Mode** is the device's playback mode (`off`, `movie`, `color`, `effect`, `playlist`, and `rt` while streaming).
+**Device** (`device.py`): one Twinkly controller: its saved address (`device_config.json`), its client session and its errors. A movie is played on it by **upload** (stored on the lights and played there) or **stream** (realtime, frame by frame). **Mode** is the device's playback mode (`off`, `movie`, `color`, `effect`, `playlist`, and `rt` while streaming).
 
 **Studio** (`studio.py`): the web UI's working state: current layout and its front, recent **previews** (rendered movies kept so upload sends exactly what was previewed), saved scenes and the design library.
