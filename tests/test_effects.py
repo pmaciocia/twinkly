@@ -111,6 +111,71 @@ def test_too_few_frames_is_an_error(scratch_effect):
         render_effect(LAYOUT, "short", {"order": "index"}, 5, rng())
 
 
+def colours(frames=5, layout=LAYOUT, **params):
+    return render_effect(layout, "colours", params, frames, rng()).astype(int)
+
+
+def test_one_colour_lights_every_led_the_same_every_frame():
+    movie = colours(colors=["#102030"], white=40)
+    assert movie.shape == (5, len(LAYOUT), 4)
+    assert (movie == [16, 32, 48, 40]).all()
+
+
+@pytest.mark.parametrize("pattern", effects.PATTERNS)
+def test_patterns_hold_still_unless_cycling(pattern):
+    movie = colours(colors=["#ff0000", "#00ff00", "#0000ff"], pattern=pattern)
+    assert (movie == movie[0]).all()
+    used = {tuple(c) for c in movie[0]}
+    assert used <= {(255, 0, 0, 0), (0, 255, 0, 0), (0, 0, 255, 0)}
+    assert len(used) == (1 if pattern == "solid" else 3)
+
+
+def test_alternate_takes_turns_along_the_direction():
+    movie = colours(colors=["#ff0000", "#0000ff"], pattern="alternate", direction="index")
+    assert movie[0, :4, :3].tolist() == [[255, 0, 0], [0, 0, 255], [255, 0, 0], [0, 0, 255]]
+
+
+def test_blocks_split_the_direction_into_one_band_per_colour():
+    movie = colours(colors=["#ff0000", "#0000ff"], pattern="blocks", direction="index")
+    half = len(LAYOUT) // 2
+    assert (movie[0, :half, 0] == 255).all() and (movie[0, half:, 2] == 255).all()
+
+
+def test_checks_make_even_squares_on_a_flat_grid():
+    grid = colours(layout=Layout.square(16), colors=["#ff0000", "#0000ff"], pattern="checks")[0, :, 0]
+    red = (grid == 255).reshape(4, 4)
+    red[1::2] = red[1::2, ::-1]  # undo the back-and-forth wiring
+    assert red.tolist() == [[True, False, True, False], [False, True, False, True]] * 2
+
+
+def test_step_cycle_moves_every_led_to_the_next_colour():
+    movie = colours(frames=4, colors=["#ff0000", "#00ff00"], pattern="alternate", direction="index",
+                    cycle="step", period=2)
+    assert movie[0, 0, :3].tolist() == [255, 0, 0] and movie[0, 1, :3].tolist() == [0, 255, 0]
+    assert movie[2, 0, :3].tolist() == [0, 255, 0] and movie[2, 1, :3].tolist() == [255, 0, 0]
+
+
+def test_fade_cycle_blends_between_colours():
+    movie = colours(frames=4, colors=["#ff0000", "#0000ff"], cycle="fade", period=4)
+    assert movie[1, 0, [0, 2]].tolist() == [127, 127]
+
+
+@pytest.mark.parametrize("cycle", ["step", "fade"])
+@pytest.mark.parametrize("pattern", effects.PATTERNS)
+def test_cycling_loops_without_a_jump(pattern, cycle, monkeypatch):
+    monkeypatch.setattr(effects, "_loop", lambda frames: np.arange(frames + 1) / frames)
+    params = validate_params("colours", {"colors": ["#ff0000", "#00ff00", "#0000ff"], "pattern": pattern,
+                                         "cycle": cycle, "period": 7})
+    played = [f.copy() for f in EFFECTS["colours"].run(LAYOUT, rng(), 50, **params)]
+    assert np.abs(played[-1] - played[0]).max() <= 1
+
+
+@pytest.mark.parametrize("value", [[], "#ff0000", ["red"], ["#ff0000"] * 9])
+def test_colour_lists_are_checked(value):
+    with pytest.raises(ValueError, match="Colours"):
+        validate_params("colours", {"colors": value})
+
+
 def test_comets_overlap_saturates_instead_of_wrapping(monkeypatch):
     monkeypatch.setattr(effects, "COMETS", 40)  # crowd the strip so comets overlap
     movie = render_effect(Layout.tree(20, seed=1), "comets", {}, 50, rng(1))
@@ -140,6 +205,15 @@ def test_description_is_json_safe_and_complete():
     assert set(desc) == set(EFFECTS)
     assert desc["sweep"]["params"][0]["name"] == "order"
     assert "order" not in [p["name"] for p in desc["rainbow_plane"]["params"]]
+
+
+@pytest.mark.parametrize("key", list(EFFECTS))
+def test_conditional_params_name_real_params_and_options(key):
+    specs = {p["name"]: p for p in EFFECTS[key].params}
+    for spec in specs.values():
+        for name, values in spec.get("when", {}).items():
+            assert name in specs and name != spec["name"]
+            assert set(values) <= set(specs[name]["options"])
 
 
 def test_int_param_spec_shape():

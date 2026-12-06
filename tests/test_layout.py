@@ -24,6 +24,43 @@ def test_tree_has_requested_leds_inside_the_cone():
     assert tree.coords[:, 1].min() >= 0 and tree.coords[:, 1].max() <= 1
 
 
+@pytest.mark.parametrize("n", [1, 2, 250])
+def test_cone_winds_the_string_from_the_bottom_to_the_top_on_the_surface(n):
+    cone = Layout.cone(n)
+    assert len(cone) == n
+    x, y, z = cone.coords.T
+    assert y[0] == 0 and np.all(np.diff(y) >= 0)
+    assert np.allclose(np.hypot(x, z), 0.45 * (1 - y))  # on the cone's surface
+
+
+def test_cone_leds_are_evenly_spaced_along_the_string():
+    gaps = np.linalg.norm(np.diff(Layout.cone(300).coords, axis=0), axis=1)
+    assert gaps.max() < 1.5 * gaps.min()
+
+
+def test_square_is_a_flat_grid_wired_back_and_forth():
+    square = Layout.square(9)
+    assert square.coords.tolist() == [[0, 0, 0], [1, 0, 0], [2, 0, 0],
+                                      [2, 1, 0], [1, 1, 0], [0, 1, 0],
+                                      [0, 2, 0], [1, 2, 0], [2, 2, 0]]
+    assert len(Layout.square(10)) == 10
+
+
+def test_generated_layouts_and_flatness():
+    assert not Layout.generate("tree", 30, seed=1).is_flat and not Layout.generate("cone", 30).is_flat
+    square = Layout.generate("square", 30)
+    assert square.is_flat and square.facing(40).is_flat
+    with pytest.raises(ValueError, match="layout must be one of"):
+        Layout.generate("sphere", 30)
+
+
+def test_around_turns_from_the_front_and_runs_across_a_flat_layout():
+    ring = Layout([[0, 0, 1], [1, 0, 0], [0, 0, -1], [-1, 0, 0]])
+    assert np.allclose(ring.around(), [0, 0.25, 0.5, 0.75])
+    assert np.allclose(Layout.square(9).around()[:3], [0, 0.5, 1])
+    assert np.allclose(Layout.square(9).facing(40).around()[:3], [0, 0.5, 1])
+
+
 def test_normalised_is_centred_and_keeps_proportions():
     layout = Layout([[10, 0, 0], [14, 2, 0], [12, 1, 1]])  # x spans 4, y spans 2
     n = layout.normalised()

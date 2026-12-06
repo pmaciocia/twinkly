@@ -68,8 +68,8 @@ def test_saved_scene_round_trips_through_json():
 # --- combining layers ---
 
 def flat(colour, frames=10, **layer):
-    """A layer that is one steady colour (a breathe between the same colour twice)."""
-    return Layer(effect="breathe", frames=frames, params={"color": colour, "color2": colour}, **layer)
+    """A layer that is one steady colour."""
+    return Layer(effect="colours", frames=frames, params={"colors": [colour]}, **layer)
 
 
 def one_led(scene):

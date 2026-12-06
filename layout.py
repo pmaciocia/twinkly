@@ -18,6 +18,7 @@ import numpy as np
 
 AXES = {"x": 0, "y": 1, "z": 2}
 ORDERS = ("y", "x", "z", "diagonal", "radial", "index", "random")
+GENERATED = ("tree", "cone", "square")  # layouts made here rather than fetched from a device
 
 
 @dataclass(frozen=True, eq=False)
@@ -57,6 +58,41 @@ class Layout:
         rng.shuffle(leds)
         return cls(leds)
 
+    @classmethod
+    def generate(cls, kind: str, n_leds: int, seed: int | None = None) -> Layout:
+        """One of the GENERATED layouts. Only the tree uses the seed."""
+        if kind == "tree":
+            return cls.tree(n_leds, seed=seed)
+        if kind == "cone":
+            return cls.cone(n_leds)
+        if kind == "square":
+            return cls.square(n_leds)
+        raise ValueError(f"layout must be one of {', '.join(GENERATED)}")
+
+    @classmethod
+    def cone(cls, n_leds=250, *, height=1.0, base_radius=0.45) -> Layout:
+        """A plain cone: one string wound evenly round it from the bottom to the top, y up.
+
+        LEDs are spaced evenly along the string, and the turns are about as far
+        apart as the LEDs, so patterns show up clearly.
+        """
+        s = np.arange(n_leds) / max(n_leds - 1, 1)  # how far along the string, 0..1
+        # the radius shrinks as it climbs, so even spacing along the string needs u = 1 - sqrt(1 - s)
+        u = 1 - np.sqrt(1 - s)
+        turns = max(1.0, math.sqrt(n_leds * height / (math.pi * base_radius)))
+        theta = 2 * math.pi * turns * u
+        r = base_radius * (1 - u)
+        return cls(np.column_stack([r * np.cos(theta), height * u, r * np.sin(theta)]))
+
+    @classmethod
+    def square(cls, n_leds=256) -> Layout:
+        """A flat square grid facing the front (z = 0), y up, wired like an LED matrix:
+        rows from the bottom, each row running the opposite way to the one before."""
+        side = max(1, math.ceil(math.sqrt(n_leds)))
+        row, col = np.divmod(np.arange(n_leds), side)
+        col = np.where(row % 2 == 0, col, side - 1 - col)
+        return cls(np.column_stack([col, row, np.zeros(n_leds)]).astype(float))
+
     def __len__(self):
         return len(self.coords)
 
@@ -84,9 +120,31 @@ class Layout:
 
     def axis_position(self, axis: str) -> np.ndarray:
         """Each LED's position along `axis`, 0 at the lowest LED and 1 at the highest."""
-        v = self.coords[:, AXES[axis]]
-        lo, hi = v.min(), v.max()
-        return np.zeros_like(v) if hi == lo else (v - lo) / (hi - lo)
+        return _unit(self.coords[:, AXES[axis]])
+
+    def _across(self) -> np.ndarray | None:
+        """For a flat layout (all its LEDs in one vertical plane, like a curtain), the
+        direction across it seen from above, pointing towards +x; otherwise None."""
+        h = self.coords[:, [0, 2]] - self.coords[:, [0, 2]].mean(axis=0)
+        _, spread, axes = np.linalg.svd(h, full_matrices=False)
+        if len(spread) > 1 and spread[1] > 0.01 * spread[0]:
+            return None
+        d = axes[0]
+        return -d if d[0] < 0 or (d[0] == 0 and d[1] < 0) else d
+
+    @property
+    def is_flat(self) -> bool:
+        return self._across() is not None
+
+    def around(self) -> np.ndarray:
+        """Each LED's place around the vertical axis, 0..1, 0 at the front and turning
+        towards +x. A flat layout has no "around", so there it is the place across
+        it, 0 at the left edge (as seen from +z) and 1 at the right."""
+        across = self._across()
+        if across is not None:
+            return _unit(self.coords[:, [0, 2]] @ across)
+        c = self.normalised()
+        return (np.arctan2(c[:, 0], c[:, 2]) / (2 * np.pi)) % 1
 
     def order(self, kind: str, rng: np.random.Generator | None = None) -> np.ndarray:
         """LED indices in the order an effect walks them (see ORDERS).
@@ -109,3 +167,9 @@ class Layout:
         else:
             raise ValueError(f"order must be one of {', '.join(ORDERS)}")
         return np.argsort(key, kind="stable")
+
+
+def _unit(v: np.ndarray) -> np.ndarray:
+    """v rescaled to 0 at its lowest and 1 at its highest (all 0 if it doesn't vary)."""
+    lo, hi = v.min(), v.max()
+    return np.zeros_like(v) if hi == lo else (v - lo) / (hi - lo)
