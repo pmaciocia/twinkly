@@ -88,7 +88,8 @@ See `GLOSSARY.md` for the terms.
 
 - `layout.py`: LED positions (random tree or from the device), normalisation and LED orders.
 - `effects.py`: every effect, its parameters, and the frame rules effects rely on.
-- `scene.py`: the scene schema (layers, combine, brightness, fps) and rendering it into a movie.
+- `scene.py`: the scene schema (layers, combine, brightness, fps), blend modes and rendering it into a movie.
+- `designs.py`: designs and the built-in design library.
 - `movie.py`: rendered movies, their device byte format, and the `Sink` interface.
 - `device.py`: the Twinkly device (address, session, errors) and the upload / stream sinks.
 - `display.py`: the pygame preview sink.
