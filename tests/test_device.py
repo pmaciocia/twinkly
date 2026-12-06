@@ -3,7 +3,7 @@ import json
 import numpy as np
 import pytest
 
-from device import DEFAULT_CONFIG, Device, DeviceError, DeviceUnreachable
+from device import Device, DeviceError, DeviceNotConfigured, DeviceUnreachable
 from movie import DEVICE_FORMAT, Movie
 
 from fakes import FakeNetwork
@@ -11,9 +11,16 @@ from fakes import FakeNetwork
 MOVIE = Movie(np.zeros((3, 5, 4), dtype=np.uint8), fps=200)
 
 
+def device(net=None, **kwargs) -> Device:
+    """A device with an address set, talking to `net` (a FakeNetwork)."""
+    d = Device(None, connect=net or FakeNetwork(), **kwargs)
+    d.configure("10.0.0.1", "aa:bb")
+    return d
+
+
 def test_upload_stores_the_movie_and_plays_it():
     net = FakeNetwork()
-    stored = Device(None, connect=net).upload(MOVIE, "twin")
+    stored = device(net).upload(MOVIE, "twin")
 
     calls = [c[0] for c in net.clients[0].calls]
     assert calls == ["set_mode", "set_movies_new", "set_movies_full", "get_movies", "set_movies_current", "set_mode"]
@@ -24,12 +31,12 @@ def test_upload_stores_the_movie_and_plays_it():
 
 def test_upload_reports_a_movie_the_device_dropped():
     with pytest.raises(DeviceError, match="didn't keep"):
-        Device(None, connect=FakeNetwork(keeps_movies=False)).upload(MOVIE)
+        device(FakeNetwork(keeps_movies=False)).upload(MOVIE)
 
 
 def test_stream_sends_every_frame_then_turns_off():
     net = FakeNetwork()
-    Device(None, connect=net).stream(MOVIE)
+    device(net).stream(MOVIE)
     client = net.clients[0]
     assert client.rt_frames == list(MOVIE.device_frames())
     assert client.calls[0] == ("set_mode", "rt") and client.calls[-1] == ("set_mode", "off")
@@ -37,19 +44,19 @@ def test_stream_sends_every_frame_then_turns_off():
 
 def test_unreachable_device_raises_and_reconnects_next_time():
     net = FakeNetwork(unreachable=True)
-    device = Device(None, connect=net)
-    with pytest.raises(DeviceUnreachable, match=DEFAULT_CONFIG["ip"]):
-        device.info()
+    dev = device(net)
+    with pytest.raises(DeviceUnreachable, match="10.0.0.1"):
+        dev.info()
     net.client_options["unreachable"] = False
-    assert device.info()["mode"] == "movie"
+    assert dev.info()["mode"] == "movie"
     assert len(net.clients) == 2
 
 
 def test_session_is_reused_between_calls():
     net = FakeNetwork()
-    device = Device(None, connect=net)
-    device.info()
-    device.set_mode("off")
+    dev = device(net)
+    dev.info()
+    dev.set_mode("off")
     assert len(net.clients) == 1
 
 
@@ -57,6 +64,7 @@ def test_configure_persists_and_reconnects(tmp_path):
     path = tmp_path / "device.json"
     net = FakeNetwork()
     device = Device(path, connect=net)
+    device.configure("10.0.0.1", "aa:bb")
     device.info()
     device.configure("10.1.1.1", "cc:dd")
     device.info()
@@ -72,15 +80,32 @@ def test_discover_remembers_what_it_found():
 
 
 def test_layout_comes_from_the_device():
-    layout = Device(None, connect=FakeNetwork()).layout()
+    layout = device().layout()
     assert len(layout) == 5 and layout.order("y").tolist() == [0, 1, 2, 3, 4]
 
 
 def test_device_without_a_layout_says_so():
     with pytest.raises(DeviceError, match="no LED layout"):
-        Device(None, connect=FakeNetwork(layout=[])).layout()
+        device(FakeNetwork(layout=[])).layout()
 
 
 def test_unsupported_mode_is_rejected():
     with pytest.raises(ValueError):
-        Device(None, connect=FakeNetwork()).set_mode("disco")
+        device().set_mode("disco")
+
+
+def test_there_is_no_device_until_one_is_set_up():
+    net = FakeNetwork()
+    unset = Device(None, connect=net)
+    assert unset.config == {"ip": "", "hw": ""} and not unset.configured
+    with pytest.raises(DeviceNotConfigured, match="No device set up"):
+        unset.info()
+    assert net.clients == []  # never tried to connect
+
+
+def test_mac_address_is_optional():
+    net = FakeNetwork()
+    d = Device(None, connect=net)
+    d.configure("10.0.0.7", "")
+    d.info()
+    assert (net.clients[0].ip, net.clients[0].hw) == ("10.0.0.7", None)

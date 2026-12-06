@@ -83,6 +83,7 @@
   .scene-item a:hover { color: var(--accent); }
   .overlay { position: absolute; top: 10px; left: 14px; color: var(--muted); font-size: 12px; pointer-events: none; }
   .ip { width: 130px; } .hw { width: 150px; }
+  #deviceList { max-width: 220px; }
   #front { flex: 1; }
   #frontValue { width: 62px; }
 </style>
@@ -92,8 +93,10 @@
   <h1>🎄 Twinkly Scenes</h1>
   <div class="row">
     <span class="muted">Device</span>
+    <select id="deviceList" title="Devices saved in this browser"></select>
+    <button id="forgetDevice" class="small" title="Remove this device from the list">✕</button>
     <input id="ip" class="ip" type="text" placeholder="IP address">
-    <input id="hw" class="hw" type="text" placeholder="MAC address">
+    <input id="hw" class="hw" type="text" placeholder="MAC (optional)">
     <button id="saveDevice">Save</button>
     <button id="discover">Discover</button>
     <button id="info">Status</button>
@@ -915,16 +918,82 @@ async function restoreLayout(serverLayout) {
 }
 
 // ---------- device ----------
-function fillDevice(cfg) { $('ip').value = cfg.ip; $('hw').value = cfg.hw; }
+// The server talks to one device at a time (saved in device_config.json). This
+// browser keeps a list of devices you've used, so you can switch between them.
+const DEVICES_KEY = 'twinkly-devices-v1';
+let devices = [];  // [{name, ip, hw}], most recently used first
+
+const sameDevice = (a, b) => (a.hw && b.hw) ? a.hw.toLowerCase() === b.hw.toLowerCase() : a.ip === b.ip;
+
+function loadDevices() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(DEVICES_KEY));
+    devices = Array.isArray(saved) ? saved.filter(d => d && typeof d.ip === 'string' && d.ip) : [];
+  } catch { devices = []; }
+}
+
+function storeDevices() {
+  try { localStorage.setItem(DEVICES_KEY, JSON.stringify(devices)); } catch {}
+}
+
+// Add or update a device and move it to the top of the list. Keeps its name unless a new one is given.
+function rememberDevice(dev) {
+  const old = devices.find(d => sameDevice(d, dev));
+  const entry = { name: dev.name || old?.name || dev.ip, ip: dev.ip, hw: dev.hw || '' };
+  devices = [entry, ...devices.filter(d => d !== old)];
+  storeDevices();
+  drawDevices();
+}
+
+function drawDevices() {
+  const sel = $('deviceList'), current = { ip: $('ip').value.trim(), hw: $('hw').value.trim() };
+  sel.innerHTML = '';
+  sel.add(new Option(devices.length ? 'New device…' : 'No saved devices', ''));
+  devices.forEach((d, i) => sel.add(new Option(`${d.name} (${d.ip})`, String(i), false, !!current.ip && sameDevice(d, current))));
+  $('forgetDevice').disabled = sel.value === '';
+}
+
+function fillDevice(cfg) { $('ip').value = cfg.ip || ''; $('hw').value = cfg.hw || ''; }
+
+async function useDevice(dev) {
+  return (await api('/api/device', { method: 'POST', body: { ip: dev.ip, hw: dev.hw || '' } })).json();
+}
+
+$('deviceList').onchange = async () => {
+  const dev = devices[Number($('deviceList').value)];
+  if (!dev) { fillDevice({}); $('forgetDevice').disabled = true; $('ip').focus(); return; }
+  fillDevice(dev);
+  try {
+    await useDevice(dev);
+    rememberDevice(dev);
+    status(`Using ${dev.name}`, 'ok');
+  } catch (e) { status(e.message, 'err'); }
+};
+$('forgetDevice').onclick = () => {
+  const dev = devices[Number($('deviceList').value)];
+  if (!dev || !confirm(`Remove "${dev.name}" from this browser's device list?`)) return;
+  devices = devices.filter(d => d !== dev);
+  storeDevices();
+  drawDevices();
+  status(`Removed "${dev.name}" from the list`, 'ok');
+};
 $('saveDevice').onclick = () => busy($('saveDevice'), 'Saving…', async () => {
-  await api('/api/device', { method: 'POST', body: { ip: $('ip').value.trim(), hw: $('hw').value.trim() } });
-  status('Device saved', 'ok');
+  const dev = { ip: $('ip').value.trim(), hw: $('hw').value.trim() };
+  if (!dev.ip) { $('ip').focus(); throw new Error('Enter the device\'s IP address first'); }
+  const name = prompt('Name for this device', devices.find(d => sameDevice(d, dev))?.name || 'Christmas tree');
+  if (name === null) return;
+  await useDevice(dev);
+  rememberDevice({ ...dev, name: name.trim() });
+  status(`Saved "${name.trim() || dev.ip}"`, 'ok');
 });
 $('discover').onclick = () => busy($('discover'), 'Searching…', async () => {
   status('Discovering devices on the network…');
   const cfg = await (await api('/api/device/discover', { method: 'POST' })).json();
   fillDevice(cfg);
-  status(`Found device at ${cfg.ip}`, 'ok');
+  let name = '';
+  try { name = (await (await api('/api/device/info')).json()).info.device_name || ''; } catch {}
+  rememberDevice({ ...cfg, name });
+  status(`Found ${name || 'a device'} at ${cfg.ip}`, 'ok');
 });
 $('info').onclick = () => busy($('info'), '…', async () => {
   const r = await (await api('/api/device/info')).json();
@@ -934,6 +1003,19 @@ $('off').onclick = () => busy($('off'), '…', async () => {
   await api('/api/device/mode/off', { method: 'POST' });
   status('Lights off', 'ok');
 });
+
+// On load: keep the server's device in the list, or set the server up with the last one used.
+async function restoreDevice(serverConfig) {
+  loadDevices();
+  if (serverConfig.ip) {
+    fillDevice(serverConfig);
+    if (!devices.some(d => sameDevice(d, serverConfig))) rememberDevice(serverConfig);
+  } else if (devices.length) {
+    fillDevice(devices[0]);
+    try { await useDevice(devices[0]); } catch (e) { status(e.message, 'err'); }
+  }
+  drawDevices();
+}
 
 // ---------- wiring ----------
 $('addLayer').onclick = () => { addLayer(); redrawLayers(); };
@@ -976,7 +1058,7 @@ $('lookAtFront').onclick = () => {
     library = designs;
     setLayout(l.coordinates, l.source);
     showFront(l.front);
-    fillDevice(cfg);
+    await restoreDevice(cfg);
     design = { name: '', layer: newLayer() };
     $('designName').value = '';
     drawDesigner();

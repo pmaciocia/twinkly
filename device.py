@@ -26,7 +26,7 @@ from layout import Layout
 from movie import DEVICE_FORMAT, Movie
 
 CONFIG_FILE = Path(__file__).parent / "device_config.json"
-DEFAULT_CONFIG = {"ip": "192.168.1.44", "hw": "e8:31:cd:6d:8e:7d"}
+EMPTY_CONFIG = {"ip": "", "hw": ""}  # no device until one is configured or discovered
 
 Mode = Literal["off", "movie", "color", "effect", "playlist"]
 MODES = get_args(Mode)
@@ -37,6 +37,10 @@ class DeviceError(Exception):
 
 
 class DeviceUnreachable(DeviceError):
+    pass
+
+
+class DeviceNotConfigured(DeviceError):
     pass
 
 
@@ -52,7 +56,7 @@ class Device:
         self._config_file = config_file
         self._connect = connect
         self._discover = discover
-        self._config = dict(DEFAULT_CONFIG)
+        self._config = dict(EMPTY_CONFIG)
         if config_file is not None and config_file.exists():
             self._config.update(json.loads(config_file.read_text()))
         self._client = None
@@ -60,6 +64,10 @@ class Device:
     @property
     def config(self) -> dict:
         return dict(self._config)
+
+    @property
+    def configured(self) -> bool:
+        return bool(self._config["ip"])
 
     def configure(self, ip: str, hw: str) -> dict:
         self._config.update(ip=ip, hw=hw)
@@ -124,7 +132,9 @@ class Device:
     def _session(self):
         # reuse one client so its login session is kept between calls
         if self._client is None:
-            self._client = self._connect(self._config["ip"], self._config["hw"])
+            if not self.configured:
+                raise DeviceNotConfigured("No device set up yet: enter its IP address, or use Discover.")
+            self._client = self._connect(self._config["ip"], self._config["hw"] or None)
         return self._client
 
     @contextmanager

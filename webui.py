@@ -17,7 +17,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from pydantic import BaseModel, Field
 
 from designs import Design
-from device import Device, DeviceError, Mode
+from device import Device, DeviceError, DeviceNotConfigured, Mode
 from effects import describe_effects
 from layout import Layout
 from scene import DEFAULT_FPS, DEFAULT_FRAMES, MAX_FPS, MAX_FRAMES, SavedScene, Scene, describe_blend_modes
@@ -28,8 +28,8 @@ WEB_DIR = ROOT / "web"
 
 
 class DeviceConfig(BaseModel):
-    ip: str
-    hw: str
+    ip: str = Field(min_length=1, max_length=64)
+    hw: str = Field("", max_length=32)  # MAC address; optional
 
 
 class LayoutRequest(BaseModel):
@@ -54,7 +54,8 @@ def create_app(studio: Studio, device: Device) -> FastAPI:
 
     @app.exception_handler(DeviceError)
     def device_error(request: Request, e: DeviceError):
-        return JSONResponse({"detail": str(e)}, status_code=502)
+        status = 409 if isinstance(e, DeviceNotConfigured) else 502
+        return JSONResponse({"detail": str(e)}, status_code=status)
 
     @app.exception_handler(RequestValidationError)
     def invalid_request(request: Request, e: RequestValidationError):
@@ -80,7 +81,7 @@ def create_app(studio: Studio, device: Device) -> FastAPI:
 
     @app.post("/api/device")
     def set_device(cfg: DeviceConfig):
-        return device.configure(cfg.ip, cfg.hw)
+        return device.configure(cfg.ip.strip(), cfg.hw.strip())
 
     @app.post("/api/device/discover")
     def discover():

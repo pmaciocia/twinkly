@@ -23,7 +23,9 @@ def studio(tmp_path):
 
 @pytest.fixture
 def api(studio, net):
-    return TestClient(create_app(studio, Device(None, connect=net)))
+    device = Device(None, connect=net)
+    device.configure("10.0.0.1", "aa:bb")
+    return TestClient(create_app(studio, device))
 
 
 def test_effects_lists_every_effect_and_the_limits(api):
@@ -54,7 +56,9 @@ def test_invalid_scene_is_a_readable_400(api):
 
 
 def test_unreachable_device_is_502(studio):
-    api = TestClient(create_app(studio, Device(None, connect=FakeNetwork(unreachable=True))))
+    device = Device(None, connect=FakeNetwork(unreachable=True))
+    device.configure("10.0.0.1", "aa:bb")
+    api = TestClient(create_app(studio, device))
     res = api.get("/api/device/info")
     assert res.status_code == 502 and "Can't reach the device" in res.json()["detail"]
 
@@ -115,3 +119,15 @@ def test_front_can_be_set_and_is_reported_with_the_layout(api):
     assert api.get("/api/layout").json()["front"] == 0
     assert api.post("/api/layout/front", json={"degrees": -90}).json() == {"front": 270}
     assert api.get("/api/layout").json()["front"] == 270
+
+
+def test_without_a_device_set_up_device_calls_explain_what_to_do(studio):
+    api = TestClient(create_app(studio, Device(None, connect=FakeNetwork())))
+    assert api.get("/api/device").json() == {"ip": "", "hw": ""}
+    res = api.get("/api/device/info")
+    assert res.status_code == 409 and "No device set up" in res.json()["detail"]
+
+
+def test_device_address_needs_an_ip_but_not_a_mac(api):
+    assert api.post("/api/device", json={"ip": ""}).status_code == 400
+    assert api.post("/api/device", json={"ip": " 10.0.0.9 "}).json() == {"ip": "10.0.0.9", "hw": ""}
