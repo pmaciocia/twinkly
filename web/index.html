@@ -23,6 +23,9 @@
   input[type=number] { width: 90px; }
   input[type=text] { min-width: 0; }
   input[type=color] { padding: 0 2px; width: 50px; height: 28px; }
+  .colors { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 3px; }
+  .colors input[type=color] { width: 34px; }
+  .colors button.mini { padding: 0 5px; line-height: 1.2; }
   input[type=range] { padding: 0; }
   button { cursor: pointer; background: #252b3b; }
   button:hover { border-color: var(--muted); }
@@ -174,11 +177,11 @@
     <section>
       <h2>LED layout</h2>
       <label><span>Source</span>
-        <select id="layoutSource"><option value="tree">Random tree</option><option value="device">From device</option></select>
+        <select id="layoutSource"><option value="tree">Random tree</option><option value="cone">Cone</option><option value="square">Flat square</option><option value="device">From device</option></select>
       </label>
       <div id="treeOpts">
         <label><span>LEDs</span><input id="leds" type="number" min="1" max="2000" value="250"></label>
-        <label><span>Seed</span><input id="seed" type="number" value="1"></label>
+        <label id="seedOpt"><span>Seed</span><input id="seed" type="number" value="1"></label>
       </div>
       <div class="row" style="margin-top:8px"><button id="loadLayout">Load layout</button><span class="muted" id="layoutInfo"></span></div>
 
@@ -220,7 +223,8 @@ let front = 0;            // degrees, see Layout.facing
 let movie = null;         // {data: Uint8Array of [r,g,b] per LED per frame, frames, leds, id}
 let lastRendered = null;  // {scene, what} so a front change can re-render it
 let playing = true, frame = 0, lastTick = 0;
-let view = { yaw: 0.6, pitch: 0.25, zoom: 1.6 };
+let view = { yaw: 0.6, pitch: 0.25, zoom: 1 };
+let layoutSize = { width: 1, height: 0.5 };  // across the widest turn, and bottom to top: the view fits these
 
 // ---------- helpers ----------
 function status(msg, kind = '') {
@@ -305,8 +309,41 @@ function directionField(p, value, onChange) {
 }
 
 // ---------- parameter forms ----------
+// A list of colours with buttons to add and remove them.
+function colorsField(p, value, onChange) {
+  const label = document.createElement('label');
+  const span = document.createElement('span'); span.textContent = p.label;
+  const list = document.createElement('div'); list.className = 'colors';
+  let colours = [...value];
+  const draw = () => {
+    list.replaceChildren();
+    colours.forEach((c, i) => {
+      const input = document.createElement('input');
+      input.type = 'color'; input.value = c;
+      input.oninput = () => { colours[i] = input.value; onChange([...colours]); };
+      list.append(input);
+      if (colours.length > 1) {
+        const remove = document.createElement('button');
+        remove.type = 'button'; remove.className = 'mini'; remove.textContent = '×'; remove.title = 'Remove this colour';
+        remove.onclick = (e) => { e.preventDefault(); colours.splice(i, 1); draw(); onChange([...colours]); };
+        list.append(remove);
+      }
+    });
+    if (colours.length < p.max) {
+      const add = document.createElement('button');
+      add.type = 'button'; add.className = 'mini'; add.textContent = '+'; add.title = 'Add a colour';
+      add.onclick = (e) => { e.preventDefault(); colours.push(colours[colours.length - 1]); draw(); onChange([...colours]); };
+      list.append(add);
+    }
+  };
+  draw();
+  label.append(span, list);
+  return label;
+}
+
 function field(p, value, onChange) {
   if (p.widget === 'direction') return directionField(p, value, onChange);
+  if (p.type === 'colors') return colorsField(p, value, onChange);
   const label = document.createElement('label');
   label.title = p.help || '';
   const span = document.createElement('span'); span.textContent = p.label;
@@ -329,13 +366,27 @@ function field(p, value, onChange) {
 }
 
 // The frames + parameter fields for a layer state `s`; `changed` runs after every edit.
+// Fields whose spec has `when` show only while those other parameters have one of the listed values.
 function paramFields(s, changed) {
   const eff = effects[s.effect];
+  const conditional = [];
+  const showApplicable = () => {
+    for (const [p, el] of conditional) {
+      const applies = Object.entries(p.when).every(([name, values]) => values.includes(s.params[name]));
+      el.style.display = applies ? '' : 'none';
+    }
+  };
+  const fields = eff.params.map(p => {
+    const el = field(p, s.params[p.name], v => { s.params[p.name] = v; showApplicable(); changed(); });
+    if (p.when) conditional.push([p, el]);
+    return el;
+  });
+  showApplicable();
   return [
     field({ name: 'frames', label: 'Loop length (frames)', type: 'int', min: 1, max: frameLimits.max,
             help: 'The effect is timed to loop seamlessly over this many frames. Speeds are rounded a little to fit.' }, s.frames,
           v => { s.frames = v; changed(); }),
-    ...eff.params.map(p => field(p, s.params[p.name], v => { s.params[p.name] = v; changed(); })),
+    ...fields,
   ];
 }
 
@@ -367,7 +418,8 @@ function swatch(layer) {
     comets: 'radial-gradient(circle at 25% 50%,#f0f 0 4px,transparent 6px),radial-gradient(circle at 70% 40%,#0ff 0 4px,transparent 6px),#111',
   };
   if (special[layer.effect]) return special[layer.effect];
-  const colours = effects[layer.effect].params.filter(p => p.type === 'color').map(p => layer.params[p.name]);
+  const colours = effects[layer.effect].params.flatMap(p =>
+    p.type === 'color' ? [layer.params[p.name]] : p.type === 'colors' ? layer.params[p.name] : []);
   if (!colours.length) return '#333';
   if (colours.length === 1) return colours[0];
   return `linear-gradient(90deg, ${colours.map((c, i) => `${c} ${i * 100 / colours.length}% ${(i + 1) * 100 / colours.length}%`).join(',')})`;
@@ -709,10 +761,18 @@ async function refreshScenes() {
 }
 
 // ---------- layout & front ----------
-function showTreeOpts() { $('treeOpts').style.display = $('layoutSource').value === 'tree' ? '' : 'none'; }
+function showTreeOpts() {
+  const source = $('layoutSource').value;
+  $('treeOpts').style.display = source === 'device' ? 'none' : '';
+  $('seedOpt').style.display = source === 'tree' ? '' : 'none';  // a cone or square is always the same
+}
 
 function setLayout(coords, source) {
   layout = coords;  // the server sends them normalised
+  const ys = coords.map(p => p.y);
+  layoutSize = { width: 2 * Math.max(...coords.map(p => Math.hypot(p.x, p.z)), 0.01),
+                 height: Math.max(Math.max(...ys) - Math.min(...ys), 0.01) };
+  proj = null;  // a new layout can have as many LEDs as the old one
   needsDraw = true;
   $('layoutInfo').textContent = `${coords.length} LEDs (${source})`;
   $('layoutSource').value = source;
@@ -724,6 +784,10 @@ async function loadLayout() {
   const r = await (await api('/api/layout', { method: 'POST', body })).json();
   setLayout(r.coordinates, r.source);
   layoutRequest = body;
+  if (r.source === 'square') {  // flat: look straight at it rather than spinning it edge-on
+    spinEl.checked = false;
+    view.yaw = front * Math.PI / 180; view.pitch = 0; needsDraw = true;
+  }
   movie = null; $('upload').disabled = true; $('uploadHint').textContent = 'Layout changed, render again';
   status(`Loaded ${r.coordinates.length} LED layout`, 'ok');
   if (lastRendered) await renderPreview(lastRendered.scene, lastRendered.what);
@@ -783,7 +847,8 @@ canvas.addEventListener('wheel', e => {
 
 // Screen position and depth of a point, for the current view.
 function toScreen(x, y, z) {
-  const W = canvas.width, H = canvas.height, scale = Math.min(W, H) * 0.8 * view.zoom;
+  const W = canvas.width, H = canvas.height;
+  const scale = Math.min(W * 1.1 / layoutSize.width, H * 0.8 / layoutSize.height) * view.zoom;
   const cy = Math.cos(view.yaw), sy = Math.sin(view.yaw), cp = Math.cos(view.pitch), sp = Math.sin(view.pitch);
   const x1 = x * cy - z * sy, z1 = x * sy + z * cy;
   return [W / 2 + x1 * scale, H / 2 - (y * cp - z1 * sp) * scale, y * sp + z1 * cp];
@@ -822,7 +887,7 @@ function draw(f) {
   const W = canvas.width, H = canvas.height, dpr = window.devicePixelRatio || 1;
   const { sx, sy, z, order } = project();
   const data = movie?.data, base = movie ? f * movie.leds * 3 : 0;
-  const rad = Math.max(2, 4 * dpr * Math.sqrt(view.zoom));
+  const rad = Math.max(2, 5 * dpr * Math.sqrt(view.zoom));
   ctx.globalCompositeOperation = 'source-over';
   ctx.globalAlpha = 1;
   ctx.clearRect(0, 0, W, H);
@@ -1093,7 +1158,7 @@ $('frontValue').onchange = () => setFront(Number($('frontValue').value));
 $('frontFromView').onclick = () => setFront(yawDegrees());
 $('lookAtFront').onclick = () => {
   spinEl.checked = false;
-  view.yaw = front * Math.PI / 180; view.pitch = 0.35; view.zoom = Math.min(view.zoom, 1.1);
+  view.yaw = front * Math.PI / 180; view.pitch = 0.35; view.zoom = Math.min(view.zoom, 0.7);
   needsDraw = true;
 };
 

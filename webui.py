@@ -34,7 +34,7 @@ class DeviceConfig(BaseModel):
 
 
 class LayoutRequest(BaseModel):
-    source: Literal["tree", "device"] = "tree"
+    source: Literal["tree", "cone", "square", "device"] = "tree"
     leds: int = Field(250, ge=1, le=2000)
     seed: int | None = None
 
@@ -115,7 +115,14 @@ def create_app(studio: Studio, device: Device) -> FastAPI:
 
     @app.post("/api/layout")
     def set_layout(req: LayoutRequest):
-        layout = device.layout() if req.source == "device" else Layout.tree(req.leds, seed=req.seed)
+        if req.source == "device":
+            layout = device.layout()
+        elif req.source == "cone":
+            layout = Layout.cone(req.leds)
+        elif req.source == "square":
+            layout = Layout.square(req.leds)
+        else:
+            layout = Layout.tree(req.leds, seed=req.seed)
         studio.use_layout(layout, req.source)
         return get_layout()
 

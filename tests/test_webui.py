@@ -75,6 +75,12 @@ def test_layout_is_served_normalised_and_can_be_switched(api):
     assert from_device["source"] == "device" and len(from_device["coordinates"]) == 5
 
 
+@pytest.mark.parametrize("source", ["cone", "square"])
+def test_plain_layouts_have_the_leds_asked_for(api, source):
+    r = api.post("/api/layout", json={"source": source, "leds": 40}).json()
+    assert r["source"] == source and len(r["coordinates"]) == 40
+
+
 def test_switching_layout_expires_previews(api):
     movie_id = api.post("/api/preview", json=SCENE).headers["x-movie-id"]
     api.post("/api/layout", json={"source": "tree", "leds": 30, "seed": 2})

@@ -57,6 +57,30 @@ class Layout:
         rng.shuffle(leds)
         return cls(leds)
 
+    @classmethod
+    def cone(cls, n_leds=250, *, height=1.0, base_radius=0.45) -> Layout:
+        """A plain cone: one string wound evenly round it from the bottom to the top, y up.
+
+        LEDs are spaced evenly along the string, and the turns are about as far
+        apart as the LEDs, so patterns show up clearly.
+        """
+        s = np.arange(n_leds) / max(n_leds - 1, 1)  # how far along the string, 0..1
+        # the radius shrinks as it climbs, so even spacing along the string needs u = 1 - sqrt(1 - s)
+        u = 1 - np.sqrt(1 - s)
+        turns = max(1.0, math.sqrt(n_leds * height / (math.pi * base_radius)))
+        theta = 2 * math.pi * turns * u
+        r = base_radius * (1 - u)
+        return cls(np.column_stack([r * np.cos(theta), height * u, r * np.sin(theta)]))
+
+    @classmethod
+    def square(cls, n_leds=256) -> Layout:
+        """A flat square grid facing the front (z = 0), y up, wired like an LED matrix:
+        rows from the bottom, each row running the opposite way to the one before."""
+        side = max(1, math.ceil(math.sqrt(n_leds)))
+        row, col = np.divmod(np.arange(n_leds), side)
+        col = np.where(row % 2 == 0, col, side - 1 - col)
+        return cls(np.column_stack([col, row, np.zeros(n_leds)]).astype(float))
+
     def __len__(self):
         return len(self.coords)
 
@@ -87,6 +111,18 @@ class Layout:
         v = self.coords[:, AXES[axis]]
         lo, hi = v.min(), v.max()
         return np.zeros_like(v) if hi == lo else (v - lo) / (hi - lo)
+
+    def around(self) -> np.ndarray:
+        """Each LED's place around the vertical axis, 0..1, 0 at the front and turning
+        towards +x. A flat layout has no "around", so there it is the place across
+        it, 0 at one edge and 1 at the other."""
+        c = self.normalised()
+        spread = np.ptp(c[:, [0, 2]], axis=0)
+        if spread.min() <= 0.01 * max(spread.max(), 1e-9):
+            across = c[:, 0] if spread[0] >= spread[1] else c[:, 2]
+            lo, hi = across.min(), across.max()
+            return np.zeros(len(self)) if hi == lo else (across - lo) / (hi - lo)
+        return (np.arctan2(c[:, 0], c[:, 2]) / (2 * np.pi)) % 1
 
     def order(self, kind: str, rng: np.random.Generator | None = None) -> np.ndarray:
         """LED indices in the order an effect walks them (see ORDERS).

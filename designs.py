@@ -29,6 +29,21 @@ def _builtin(name, effect, frames=600, **params) -> Design:
 # Most use 600 frames (12 s at 50 fps). Every effect loops seamlessly over its
 # frames, rounding its speed to fit.
 BUILTIN_DESIGNS: tuple[Design, ...] = (
+    _builtin("Warm white", "colours", colors=["#ff9030"], white=120),
+    _builtin("Cool white", "colours", colors=["#000000"], white=255),
+    _builtin("Red", "colours", colors=["#ff0000"]),
+    _builtin("Green", "colours", colors=["#00c000"]),
+    _builtin("Blue", "colours", colors=["#0030ff"]),
+    _builtin("Gold", "colours", colors=["#ffa000"], white=30),
+    _builtin("Purple", "colours", colors=["#8000ff"]),
+    _builtin("Red & green", "colours", colors=["#ff0000", "#00a000"], pattern="alternate", direction="index"),
+    _builtin("Christmas blocks", "colours", colors=["#ff0000", "#00a000", "#ffffff"], pattern="blocks", repeats=3),
+    _builtin("Christmas checks", "colours", colors=["#ff0000", "#00a000"], pattern="checks", repeats=2),
+    _builtin("Gold zigzag", "colours", colors=["#ffa000", "#ffffff"], white=20, pattern="zigzag", repeats=2),
+    _builtin("Multicolour", "colours", colors=["#ff0000", "#00c000", "#0030ff", "#ffa000", "#8000ff"],
+             pattern="random"),
+    _builtin("Colour cycle", "colours", colors=["#ff0000", "#00c000", "#0030ff", "#ffa000", "#8000ff"],
+             cycle="fade", period=120),
     _builtin("Candy cane", "spiral", color="#ff0000", color2="#ffffff", stripes=2, twists=2, speed=0.005),
     _builtin("Christmas spiral", "spiral", color="#ff0000", color2="#00b000", white=0, stripes=3, twists=1.5,
              speed=-0.005, edge=0.6),

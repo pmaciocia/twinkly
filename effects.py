@@ -87,6 +87,17 @@ def color_param(name, label, default):
     return {"name": name, "label": label, "type": "color", "default": default}
 
 
+def only_when(spec, **conditions):
+    """Show `spec` in the UI only while each named parameter has one of the given values.
+    The effect still receives it either way."""
+    return {**spec, "when": {name: list(values) for name, values in conditions.items()}}
+
+
+def colors_param(name, label, default, most=8):
+    """A list of 1..`most` colours; the UI lets you add and remove them."""
+    return {"name": name, "label": label, "type": "colors", "default": list(default), "max": most}
+
+
 _HEX_COLOUR = re.compile(r"#[0-9a-fA-F]{6}")
 
 
@@ -111,6 +122,11 @@ def validate_params(effect_key: str, raw: dict) -> dict:
             raise ValueError(f"{spec['label']} must be one of {', '.join(spec['options'])}")
         elif kind == "color" and not (isinstance(value, str) and _HEX_COLOUR.fullmatch(value)):
             raise ValueError(f"{spec['label']} must be a colour like #ff0000")
+        elif kind == "colors":
+            if not (isinstance(value, list) and 1 <= len(value) <= spec["max"]
+                    and all(isinstance(c, str) and _HEX_COLOUR.fullmatch(c) for c in value)):
+                raise ValueError(f"{spec['label']} must be 1 to {spec['max']} colours like #ff0000")
+            value = list(value)
         params[name] = value
     return params
 
@@ -354,6 +370,64 @@ def sparkle(layout, rng, frames, *, color, sparkle, white, rate, fade):
         yield base * (1 - level[:, None]) + flash * level[:, None]
 
 
+PATTERNS = ("solid", "alternate", "blocks", "checks", "zigzag", "random")
+
+
+@effect("colours", "Colours", "Steady colours in a pattern. Turn on cycling to step or fade "
+        "every LED through the colours in turn.",
+        colors_param("colors", "Colours", ["#ff0000"]),
+        int_param("white", "White", 0, 0, 255),
+        select_param("pattern", "Pattern", PATTERNS, "solid",
+                     help="solid: the whole tree in one colour (the first, or each in turn when cycling). "
+                          "alternate: LED by LED along the direction. blocks: bands along the direction. "
+                          "checks: a chequerboard around the tree. zigzag: chevron bands up the tree. "
+                          "random: each LED picks a colour."),
+        only_when(direction_param("direction", "Direction", ORDERS, "y", help="Which way the pattern runs."),
+                  pattern=("alternate", "blocks")),
+        only_when(int_param("repeats", "Repeats", 1, 1, 50, help="How many times the pattern repeats the colours."),
+                  pattern=("blocks", "checks", "zigzag")),
+        select_param("cycle", "Cycle colours", ("off", "step", "fade"), "off"),
+        only_when(int_param("period", "Frames per colour", 100, 2, 2000, help=SPEED_HELP), cycle=("step", "fade")),
+        strip=False)
+def colours(layout, rng, frames, *, colors, white, pattern, direction, repeats, cycle, period):
+    palette = np.array([_rgbw(c, white) for c in colors])
+    k = len(palette)
+    index = _pattern_index(layout, rng, pattern, k, direction, repeats)
+    steps = k * cycles_per_loop(1, period * k, frames) if cycle != "off" else 0  # whole trips through the colours
+    frame = np.zeros((len(layout), 4))
+    for t in _loop(frames):
+        phase = steps * t
+        shift = int(np.floor(phase))
+        frame[:] = palette[(index + shift) % k]
+        if cycle == "fade":
+            mix = phase - shift
+            frame[:] = frame * (1 - mix) + palette[(index + shift + 1) % k] * mix
+        yield frame
+
+
+def _pattern_index(layout, rng, pattern, k, direction, repeats):
+    """Which of the k colours each LED starts on."""
+    n = len(layout)
+    if pattern == "solid" or k == 1:
+        return np.zeros(n, dtype=int)
+    if pattern == "random":
+        return rng.integers(0, k, n)
+    if pattern in ("alternate", "blocks"):
+        rank = np.empty(n, dtype=int)
+        rank[layout.order(direction, rng)] = np.arange(n)
+        return rank % k if pattern == "alternate" else (rank * k * repeats // n) % k
+    # both run 0..1 inclusive: keep the far edge (top row, last column) in the last cell, not the next one
+    around = np.minimum(layout.around(), 1 - 1e-9)
+    height = np.minimum(layout.axis_position("y"), 1 - 1e-9)
+    if pattern == "checks":
+        cells = k * max(repeats, 2 if k == 2 else 1)  # around the tree: a whole number of colour sets, so the back joins up
+        return (np.floor(around * cells).astype(int) + np.floor(height * cells).astype(int)) % k
+    # zigzag: bands up the tree, pushed up and down by a triangle wave that goes round the tree a whole number of times
+    band = 1 / (k * repeats + 1)
+    zig = np.abs((around * 4) % 1 * 2 - 1)
+    return np.floor((height + band * zig) / band).astype(int) % k
+
+
 @effect("breathe", "Breathe", "The whole tree fades smoothly between two colours.",
         color_param("color", "Colour", "#ff0000"),
         color_param("color2", "Second colour", "#000000"),
@@ -412,8 +486,7 @@ def wipe(n, rng, frames, *, color, color2, speed, edge):
         float_param("edge", "Edge softness", 0.3, 0, 1, 0.05),
         strip=False)
 def spiral(layout, rng, frames, *, color, color2, white, stripes, twists, speed, edge):
-    c = layout.normalised()
-    turn = np.arctan2(c[:, 0], c[:, 2]) / (2 * np.pi)  # 0 at the front, one turn around the tree
+    turn = layout.around()
     phase = stripes * (turn + twists * layout.axis_position("y"))
     a, b = _rgbw(color), _rgbw(color2, white)
     passes = cycles_per_loop(speed * stripes, 1, frames)  # stripes passing a point per loop

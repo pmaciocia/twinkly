@@ -26,7 +26,7 @@ A browser UI for building scenes, previewing them in 3D and uploading them to th
 uv run webui.py --host 0.0.0.0 --port 8080   # reachable from other devices on your LAN
 ```
 
-- **Scene** tab: stack one or more layers. Each layer is either picked from the design library or designed in place (twinkle, sparkle, breathe, waves, colour wipe, spiral, fire, snowfall, colour sweep, rainbow plane, rainbow chase, Perlin rainbow, comets). Layers either **blend together** or **play in sequence**:
+- **Scene** tab: stack one or more layers. Each layer is either picked from the design library or designed in place (colours: one or more steady colours as solid, alternate, blocks, checks, zigzag or random, optionally cycling through them; twinkle, sparkle, breathe, waves, colour wipe, spiral, fire, snowfall, colour sweep, rainbow plane, rainbow chase, Perlin rainbow, comets). Layers either **blend together** or **play in sequence**:
   - *Blend*: layers stack in list order like in an image editor. The first is the base, and each later layer goes on top with its own blend mode and opacity: Lighten, Add, Screen, Cover (lit LEDs cover what's below), Replace, Multiply (tint), Mask (show below only where lit), Darken, Subtract, Difference. Every layer loops over the longest layer's length. Use ↑ ↓ to reorder.
   - *Sequence*: layers play one after another with an optional crossfade, including from the last back to the first, so the movie still loops seamlessly.
   Brightness and FPS are part of the scene. ✎ opens a layer in the designer.
@@ -38,7 +38,7 @@ uv run webui.py --host 0.0.0.0 --port 8080   # reachable from other devices on y
 - **Upload**: sends exactly the movie you previewed to the device and switches it to movie mode. The lights keep playing it on their own.
 - **Stream**: plays the preview live from your computer, looping until you stop it. Every new preview goes straight to the lights, so with *Preview as I edit* on you see changes on the tree as you make them. Uploading, *Lights off* or switching device stops the stream.
 - **Device**: there's no device until you set one up: enter its IP address (the MAC is optional) and *Save*, or use *Discover*. The server uses one device at a time, saved in `device_config.json`. The browser keeps a list of devices you've used, so you can switch between them from the dropdown; ✕ removes one from the list. *Status* and *Lights off* talk to the device directly.
-- **LED layout**: preview against a random tree (choose LED count and seed) or fetch the real 3D layout from the device, so effects that depend on position match your installation.
+- **LED layout**: preview against a random tree (choose LED count and seed), a plain cone with the string wound evenly round it (patterns are easiest to see on this), a flat square grid wired like an LED matrix, or fetch the real 3D layout from the device, so effects that depend on position match your installation.
 - **Session**: the page remembers your work in progress in the browser (scene, designer, open tab, 3D view, LED layout settings), so reloading the page, or restarting the server, picks up where you left off.
 - **Saved scenes**: stored as JSON in `scenes/`. A layer picked from the library is a copy, so changing or deleting the design later doesn't change saved scenes.
 
@@ -66,7 +66,7 @@ device.upload(movie, "perlin")   # or device.stream(movie)
 
 See `GLOSSARY.md` for the terms.
 
-- `layout.py`: LED positions (random tree or from the device), normalisation and LED orders.
+- `layout.py`: LED positions (random tree, cone, flat square or from the device), normalisation and LED orders.
 - `effects.py`: every effect, its parameters, and the frame rules effects rely on.
 - `scene.py`: the scene schema (layers, combine, brightness, fps), blend modes and rendering it into a movie.
 - `designs.py`: designs and the built-in design library.

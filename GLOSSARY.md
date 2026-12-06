@@ -4,7 +4,7 @@ Domain terms used in this codebase. Code, docs and reviews use these names.
 
 **LED**: one light on the string. LED *i* is the *i*-th light along the physical string; frames, movies and layouts are all indexed this way.
 
-**Layout** (`layout.py`): where each LED sits in 3D. Comes from a random **tree** or from the **device** (mapped with the Twinkly app). Immutable. Owns normalisation (centred, longest side spanning -0.5..0.5) and **orders**. _Avoid_: using "layout" for a list of LED indices; that's an order.
+**Layout** (`layout.py`): where each LED sits in 3D. Comes from a random **tree**, an even **cone** (a string wound round it, for clear previews), a flat **square** grid or from the **device** (mapped with the Twinkly app). Immutable. Owns normalisation (centred, longest side spanning -0.5..0.5) and **orders**. _Avoid_: using "layout" for a list of LED indices; that's an order.
 
 **Front**: the side of the tree people look at, as an angle about the vertical axis. `Layout.facing(front)` turns the layout so the front faces +z; then x runs left to right and z back to front as seen from the front. Set in the web UI and saved in `studio.json`.
 
