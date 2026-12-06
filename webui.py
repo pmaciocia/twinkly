@@ -20,7 +20,7 @@ from pydantic import BaseModel, Field
 from designs import Design
 from device import Device, DeviceError, DeviceNotConfigured, Mode
 from effects import describe_effects
-from layout import Layout
+from layout import GENERATED, Layout
 from scene import DEFAULT_FPS, DEFAULT_FRAMES, MAX_FPS, MAX_FRAMES, SavedScene, Scene, describe_blend_modes
 from studio import Studio
 
@@ -34,7 +34,7 @@ class DeviceConfig(BaseModel):
 
 
 class LayoutRequest(BaseModel):
-    source: Literal["tree", "cone", "square", "device"] = "tree"
+    source: Literal[GENERATED + ("device",)] = "tree"
     leds: int = Field(250, ge=1, le=2000)
     seed: int | None = None
 
@@ -110,19 +110,15 @@ def create_app(studio: Studio, device: Device) -> FastAPI:
     @app.get("/api/layout")
     def get_layout():
         """Coordinates come normalised: centred, longest side spanning -0.5..0.5."""
-        return {"source": studio.layout_source, "front": studio.front,
+        return {"source": studio.layout_source, "front": studio.front, "flat": studio.layout.is_flat,
                 "coordinates": studio.layout.to_points(normalised=True)}
 
     @app.post("/api/layout")
     def set_layout(req: LayoutRequest):
         if req.source == "device":
             layout = device.layout()
-        elif req.source == "cone":
-            layout = Layout.cone(req.leds)
-        elif req.source == "square":
-            layout = Layout.square(req.leds)
         else:
-            layout = Layout.tree(req.leds, seed=req.seed)
+            layout = Layout.generate(req.source, req.leds, req.seed)
         studio.use_layout(layout, req.source)
         return get_layout()
 

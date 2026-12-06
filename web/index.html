@@ -25,7 +25,7 @@
   input[type=color] { padding: 0 2px; width: 50px; height: 28px; }
   .colors { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 3px; }
   .colors input[type=color] { width: 34px; }
-  .colors button.mini { padding: 0 5px; line-height: 1.2; }
+
   input[type=range] { padding: 0; }
   button { cursor: pointer; background: #252b3b; }
   button:hover { border-color: var(--muted); }
@@ -315,6 +315,12 @@ function colorsField(p, value, onChange) {
   const span = document.createElement('span'); span.textContent = p.label;
   const list = document.createElement('div'); list.className = 'colors';
   let colours = [...value];
+  const button = (text, title, change) => {
+    const b = document.createElement('button');
+    b.type = 'button'; b.className = 'small'; b.textContent = text; b.title = title;
+    b.onclick = () => { change(); draw(); onChange([...colours]); };
+    return b;
+  };
   const draw = () => {
     list.replaceChildren();
     colours.forEach((c, i) => {
@@ -322,19 +328,9 @@ function colorsField(p, value, onChange) {
       input.type = 'color'; input.value = c;
       input.oninput = () => { colours[i] = input.value; onChange([...colours]); };
       list.append(input);
-      if (colours.length > 1) {
-        const remove = document.createElement('button');
-        remove.type = 'button'; remove.className = 'mini'; remove.textContent = '×'; remove.title = 'Remove this colour';
-        remove.onclick = (e) => { e.preventDefault(); colours.splice(i, 1); draw(); onChange([...colours]); };
-        list.append(remove);
-      }
+      if (colours.length > 1) list.append(button('×', 'Remove this colour', () => colours.splice(i, 1)));
     });
-    if (colours.length < p.max) {
-      const add = document.createElement('button');
-      add.type = 'button'; add.className = 'mini'; add.textContent = '+'; add.title = 'Add a colour';
-      add.onclick = (e) => { e.preventDefault(); colours.push(colours[colours.length - 1]); draw(); onChange([...colours]); };
-      list.append(add);
-    }
+    if (colours.length < p.max) list.append(button('+', 'Add a colour', () => colours.push(colours.at(-1))));
   };
   draw();
   label.append(span, list);
@@ -767,12 +763,17 @@ function showTreeOpts() {
   $('seedOpt').style.display = source === 'tree' ? '' : 'none';  // a cone or square is always the same
 }
 
-function setLayout(coords, source) {
+// `r` is the server's layout: {coordinates, source, flat}.
+function setLayout({ coordinates: coords, source, flat }) {
   layout = coords;  // the server sends them normalised
   const ys = coords.map(p => p.y);
   layoutSize = { width: 2 * Math.max(...coords.map(p => Math.hypot(p.x, p.z)), 0.01),
                  height: Math.max(Math.max(...ys) - Math.min(...ys), 0.01) };
   proj = null;  // a new layout can have as many LEDs as the old one
+  if (flat) {  // look straight at it rather than spinning it edge-on
+    spinEl.checked = false;
+    view.yaw = front * Math.PI / 180; view.pitch = 0;
+  }
   needsDraw = true;
   $('layoutInfo').textContent = `${coords.length} LEDs (${source})`;
   $('layoutSource').value = source;
@@ -782,12 +783,8 @@ function setLayout(coords, source) {
 async function loadLayout() {
   const body = { source: $('layoutSource').value, leds: Number($('leds').value), seed: Number($('seed').value) };
   const r = await (await api('/api/layout', { method: 'POST', body })).json();
-  setLayout(r.coordinates, r.source);
+  setLayout(r);
   layoutRequest = body;
-  if (r.source === 'square') {  // flat: look straight at it rather than spinning it edge-on
-    spinEl.checked = false;
-    view.yaw = front * Math.PI / 180; view.pitch = 0; needsDraw = true;
-  }
   movie = null; $('upload').disabled = true; $('uploadHint').textContent = 'Layout changed, render again';
   status(`Loaded ${r.coordinates.length} LED layout`, 'ok');
   if (lastRendered) await renderPreview(lastRendered.scene, lastRendered.what);
@@ -1019,7 +1016,7 @@ async function restoreLayout(serverLayout) {
   if (want.source === 'device' && serverLayout.source === 'device') return;
   try {
     const r = await (await api('/api/layout', { method: 'POST', body: want })).json();
-    setLayout(r.coordinates, r.source);
+    setLayout(r);
   } catch (e) { status(`Couldn't restore the LED layout: ${e.message}`, 'err'); }
 }
 
@@ -1170,8 +1167,8 @@ $('lookAtFront').onclick = () => {
       [json('/api/effects'), json('/api/layout'), json('/api/device'), json('/api/designs'), refreshScenes()]);
     ({ effects, frames: frameLimits, blend_modes: blendModes } = desc);
     library = designs;
-    setLayout(l.coordinates, l.source);
-    showFront(l.front);
+    showFront(l.front);  // first, so a flat layout turns to face it
+    setLayout(l);
     await restoreDevice(cfg);
     try { showStreaming((await json('/api/stream')).streaming); } catch {}
     design = { name: '', layer: newLayer() };

@@ -126,7 +126,7 @@ def validate_params(effect_key: str, raw: dict) -> dict:
             if not (isinstance(value, list) and 1 <= len(value) <= spec["max"]
                     and all(isinstance(c, str) and _HEX_COLOUR.fullmatch(c) for c in value)):
                 raise ValueError(f"{spec['label']} must be 1 to {spec['max']} colours like #ff0000")
-            value = list(value)
+            value = list(value)  # a copy, so nothing can change the spec's default
         params[name] = value
     return params
 
@@ -393,39 +393,49 @@ def colours(layout, rng, frames, *, colors, white, pattern, direction, repeats, 
     palette = np.array([_rgbw(c, white) for c in colors])
     k = len(palette)
     index = _pattern_index(layout, rng, pattern, k, direction, repeats)
-    steps = k * cycles_per_loop(1, period * k, frames) if cycle != "off" else 0  # whole trips through the colours
-    frame = np.zeros((len(layout), 4))
+    shifted = palette[(index + np.arange(k)[:, None]) % k]  # shifted[j]: every LED moved on j colours
+    if cycle == "off":
+        for _ in _loop(frames):
+            yield shifted[0]
+        return
+    steps = k * cycles_per_loop(1, period * k, frames)  # whole trips through the colours
+    frame = np.empty_like(shifted[0])
     for t in _loop(frames):
         phase = steps * t
-        shift = int(np.floor(phase))
-        frame[:] = palette[(index + shift) % k]
-        if cycle == "fade":
-            mix = phase - shift
-            frame[:] = frame * (1 - mix) + palette[(index + shift + 1) % k] * mix
+        shift = int(phase)
+        if cycle == "step":
+            yield shifted[shift % k]
+            continue
+        mix = phase - shift
+        np.multiply(shifted[shift % k], 1 - mix, out=frame)
+        frame += shifted[(shift + 1) % k] * mix
         yield frame
 
 
 def _pattern_index(layout, rng, pattern, k, direction, repeats):
     """Which of the k colours each LED starts on."""
     n = len(layout)
-    if pattern == "solid" or k == 1:
+    if pattern == "solid":
         return np.zeros(n, dtype=int)
     if pattern == "random":
         return rng.integers(0, k, n)
     if pattern in ("alternate", "blocks"):
-        rank = np.empty(n, dtype=int)
-        rank[layout.order(direction, rng)] = np.arange(n)
+        rank = np.argsort(layout.order(direction, rng))  # each LED's place along the direction
         return rank % k if pattern == "alternate" else (rank * k * repeats // n) % k
-    # both run 0..1 inclusive: keep the far edge (top row, last column) in the last cell, not the next one
-    around = np.minimum(layout.around(), 1 - 1e-9)
-    height = np.minimum(layout.axis_position("y"), 1 - 1e-9)
+    around, height = layout.around(), layout.axis_position("y")
     if pattern == "checks":
-        cells = k * max(repeats, 2 if k == 2 else 1)  # around the tree: a whole number of colour sets, so the back joins up
-        return (np.floor(around * cells).astype(int) + np.floor(height * cells).astype(int)) % k
+        # a whole number of colour sets around the tree, so the back joins up; two colours
+        # get at least two sets, or one repeat would only split the tree into front and back
+        cells = k * max(repeats, 2 if k == 2 else 1)
+        return (_cell(around, cells) + _cell(height, cells)) % k
     # zigzag: bands up the tree, pushed up and down by a triangle wave that goes round the tree a whole number of times
     band = 1 / (k * repeats + 1)
-    zig = np.abs((around * 4) % 1 * 2 - 1)
-    return np.floor((height + band * zig) / band).astype(int) % k
+    return np.floor((height + band * (1 - _triangle(4 * around))) / band).astype(int) % k
+
+
+def _cell(v, cells):
+    """Which of `cells` equal cells each v in 0..1 falls in; 1 itself is in the last."""
+    return np.minimum((v * cells).astype(int), cells - 1)
 
 
 @effect("breathe", "Breathe", "The whole tree fades smoothly between two colours.",

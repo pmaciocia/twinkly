@@ -79,6 +79,7 @@ def test_layout_is_served_normalised_and_can_be_switched(api):
 def test_plain_layouts_have_the_leds_asked_for(api, source):
     r = api.post("/api/layout", json={"source": source, "leds": 40}).json()
     assert r["source"] == source and len(r["coordinates"]) == 40
+    assert r["flat"] == (source == "square")
 
 
 def test_switching_layout_expires_previews(api):

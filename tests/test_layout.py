@@ -46,11 +46,19 @@ def test_square_is_a_flat_grid_wired_back_and_forth():
     assert len(Layout.square(10)) == 10
 
 
+def test_generated_layouts_and_flatness():
+    assert not Layout.generate("tree", 30, seed=1).is_flat and not Layout.generate("cone", 30).is_flat
+    square = Layout.generate("square", 30)
+    assert square.is_flat and square.facing(40).is_flat
+    with pytest.raises(ValueError, match="layout must be one of"):
+        Layout.generate("sphere", 30)
+
+
 def test_around_turns_from_the_front_and_runs_across_a_flat_layout():
     ring = Layout([[0, 0, 1], [1, 0, 0], [0, 0, -1], [-1, 0, 0]])
     assert np.allclose(ring.around(), [0, 0.25, 0.5, 0.75])
     assert np.allclose(Layout.square(9).around()[:3], [0, 0.5, 1])
-    assert np.allclose(Layout.square(9).facing(90).around()[:3], [0, 0.5, 1])
+    assert np.allclose(Layout.square(9).facing(40).around()[:3], [0, 0.5, 1])
 
 
 def test_normalised_is_centred_and_keeps_proportions():

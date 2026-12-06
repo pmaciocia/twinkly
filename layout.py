@@ -18,6 +18,7 @@ import numpy as np
 
 AXES = {"x": 0, "y": 1, "z": 2}
 ORDERS = ("y", "x", "z", "diagonal", "radial", "index", "random")
+GENERATED = ("tree", "cone", "square")  # layouts made here rather than fetched from a device
 
 
 @dataclass(frozen=True, eq=False)
@@ -56,6 +57,17 @@ class Layout:
             leds.append([x, y, z])
         rng.shuffle(leds)
         return cls(leds)
+
+    @classmethod
+    def generate(cls, kind: str, n_leds: int, seed: int | None = None) -> Layout:
+        """One of the GENERATED layouts. Only the tree uses the seed."""
+        if kind == "tree":
+            return cls.tree(n_leds, seed=seed)
+        if kind == "cone":
+            return cls.cone(n_leds)
+        if kind == "square":
+            return cls.square(n_leds)
+        raise ValueError(f"layout must be one of {', '.join(GENERATED)}")
 
     @classmethod
     def cone(cls, n_leds=250, *, height=1.0, base_radius=0.45) -> Layout:
@@ -108,20 +120,30 @@ class Layout:
 
     def axis_position(self, axis: str) -> np.ndarray:
         """Each LED's position along `axis`, 0 at the lowest LED and 1 at the highest."""
-        v = self.coords[:, AXES[axis]]
-        lo, hi = v.min(), v.max()
-        return np.zeros_like(v) if hi == lo else (v - lo) / (hi - lo)
+        return _unit(self.coords[:, AXES[axis]])
+
+    def _across(self) -> np.ndarray | None:
+        """For a flat layout (all its LEDs in one vertical plane, like a curtain), the
+        direction across it seen from above, pointing towards +x; otherwise None."""
+        h = self.coords[:, [0, 2]] - self.coords[:, [0, 2]].mean(axis=0)
+        _, spread, axes = np.linalg.svd(h, full_matrices=False)
+        if len(spread) > 1 and spread[1] > 0.01 * spread[0]:
+            return None
+        d = axes[0]
+        return -d if d[0] < 0 or (d[0] == 0 and d[1] < 0) else d
+
+    @property
+    def is_flat(self) -> bool:
+        return self._across() is not None
 
     def around(self) -> np.ndarray:
         """Each LED's place around the vertical axis, 0..1, 0 at the front and turning
         towards +x. A flat layout has no "around", so there it is the place across
-        it, 0 at one edge and 1 at the other."""
+        it, 0 at the left edge (as seen from +z) and 1 at the right."""
+        across = self._across()
+        if across is not None:
+            return _unit(self.coords[:, [0, 2]] @ across)
         c = self.normalised()
-        spread = np.ptp(c[:, [0, 2]], axis=0)
-        if spread.min() <= 0.01 * max(spread.max(), 1e-9):
-            across = c[:, 0] if spread[0] >= spread[1] else c[:, 2]
-            lo, hi = across.min(), across.max()
-            return np.zeros(len(self)) if hi == lo else (across - lo) / (hi - lo)
         return (np.arctan2(c[:, 0], c[:, 2]) / (2 * np.pi)) % 1
 
     def order(self, kind: str, rng: np.random.Generator | None = None) -> np.ndarray:
@@ -145,3 +167,9 @@ class Layout:
         else:
             raise ValueError(f"order must be one of {', '.join(ORDERS)}")
         return np.argsort(key, kind="stable")
+
+
+def _unit(v: np.ndarray) -> np.ndarray:
+    """v rescaled to 0 at its lowest and 1 at its highest (all 0 if it doesn't vary)."""
+    lo, hi = v.min(), v.max()
+    return np.zeros_like(v) if hi == lo else (v - lo) / (hi - lo)
