@@ -63,6 +63,7 @@
   .icons button svg { width: 30px; height: 30px; display: block; }
   .icons button.on { border-color: var(--accent); color: var(--accent); background: #2b2616; }
   .icons .tree { stroke-opacity: .3; }
+  .icons button.reverse { margin-left: 6px; font-size: 18px; line-height: 1; }
 
   /* design library */
   .library { display: grid; grid-template-columns: repeat(auto-fill, minmax(108px, 1fr)); gap: 6px; max-height: 300px; overflow-y: auto; }
@@ -85,6 +86,8 @@
   .scene-item:last-child { border-bottom: 0; }
   .scene-item a { color: var(--text); cursor: pointer; text-decoration: none; }
   .scene-item a:hover { color: var(--accent); }
+  .scene-item .actions { display: flex; gap: 6px; align-items: center; }
+  .scene-item.current a { color: var(--accent); }
   .overlay { position: absolute; top: 10px; left: 14px; color: var(--muted); font-size: 12px; pointer-events: none; }
   .ip { width: 130px; } .hw { width: 150px; }
   #deviceList { max-width: 220px; }
@@ -175,6 +178,17 @@
     </section>
 
     <section>
+      <h2>Movies on the lights <button class="small" id="refreshMovies">Refresh</button></h2>
+      <div id="deviceMovies" class="muted">Press Refresh to see what's stored</div>
+      <div class="row" style="margin-top:8px">
+        <span class="muted" id="movieSpace"></span>
+        <button class="small" id="deleteAllMovies" style="margin-left:auto" disabled>Delete all</button>
+      </div>
+      <div class="desc" style="margin-top:6px">Click a movie to play it. The lights only let you delete the newest
+        movie, or all of them, and so only the newest can be replaced by uploading another with its name.</div>
+    </section>
+
+    <section>
       <h2>LED layout</h2>
       <label><span>Source</span>
         <select id="layoutSource"><option value="tree">Random tree</option><option value="cone">Cone</option><option value="square">Flat square</option><option value="device">From device</option></select>
@@ -239,9 +253,11 @@ async function api(path, opts = {}) {
     body: opts.body ? JSON.stringify(opts.body) : undefined,
   });
   if (!res.ok) {
-    let msg = res.statusText;
-    try { msg = (await res.json()).detail || msg; } catch {}
-    throw new Error(typeof msg === 'string' ? msg : JSON.stringify(msg));
+    let msg = res.statusText, body = {};
+    try { body = await res.json(); msg = body.detail || msg; } catch {}
+    const err = new Error(typeof msg === 'string' ? msg : JSON.stringify(msg));
+    err.body = body;  // e.g. can_replace, on a name clash when uploading
+    throw err;
   }
   return res;
 }
@@ -274,36 +290,73 @@ const designBody = (s) => ({ effect: s.effect, frames: s.frames, params: s.param
 // ---------- direction icons ----------
 // Drawn as seen from the front of the tree. Option values are layout orders / axes.
 const TREE = '<path class="tree" d="M16 3 L27 27 H5 Z" fill="none"/>';
+// label, arrow (drawn over a faint tree if `tree`), and `reversed`: [label, arrow] when run
+// the other way, or null if that makes no difference.
+const ARROW_DOWN = '<path d="M16 8 V26 M11.5 21.5 L16 26 L20.5 21.5"/>';
 const DIRECTIONS = {
-  y: ['Bottom → top', `${TREE}<path d="M16 26 V8 M11.5 12.5 L16 8 L20.5 12.5"/>`],
-  x: ['Left → right', `${TREE}<path d="M6 19 H26 M21.5 14.5 L26 19 L21.5 23.5"/>`],
-  z: ['Back → front', `${TREE}<circle cx="16" cy="18" r="7"/><circle cx="16" cy="18" r="2" fill="currentColor"/>`],
-  diagonal: ['Diagonal, bottom left → top right', `${TREE}<path d="M7 26 L25 8 M18 8 H25 V15"/>`],
-  radial: ['Centre → outside', `${TREE}<circle cx="16" cy="19" r="2" fill="currentColor"/><path d="M12 19 H5 M8 16 L5 19 L8 22 M20 19 H27 M24 16 L27 19 L24 22"/>`],
-  index: ['Along the string', '<path d="M4 27 C12 27 22 24 22 20 S8 16 10 12 S20 7 26 5"/><circle cx="4" cy="27" r="1.8" fill="currentColor"/><circle cx="14" cy="25.4" r="1.8" fill="currentColor"/><circle cx="18" cy="17" r="1.8" fill="currentColor"/><circle cx="11" cy="11" r="1.8" fill="currentColor"/><circle cx="26" cy="5" r="1.8" fill="currentColor"/>'],
-  random: ['Random', '<g fill="currentColor"><circle cx="8" cy="9" r="2"/><circle cx="21" cy="6" r="2"/><circle cx="14" cy="16" r="2"/><circle cx="25" cy="18" r="2"/><circle cx="7" cy="24" r="2"/><circle cx="19" cy="26" r="2"/></g>'],
+  y: { label: 'Bottom → top', tree: true, arrow: '<path d="M16 26 V8 M11.5 12.5 L16 8 L20.5 12.5"/>',
+       reversed: ['Top → bottom', ARROW_DOWN] },
+  x: { label: 'Left → right', tree: true, arrow: '<path d="M6 19 H26 M21.5 14.5 L26 19 L21.5 23.5"/>',
+       reversed: ['Right → left', '<path d="M26 19 H6 M10.5 14.5 L6 19 L10.5 23.5"/>'] },
+  z: { label: 'Back → front', tree: true, arrow: '<circle cx="16" cy="18" r="7"/><circle cx="16" cy="18" r="2" fill="currentColor"/>',
+       reversed: ['Front → back', '<circle cx="16" cy="18" r="7"/><path d="M12.5 14.5 L19.5 21.5 M19.5 14.5 L12.5 21.5"/>'] },
+  diagonal: { label: 'Diagonal, bottom left → top right', tree: true, arrow: '<path d="M7 26 L25 8 M18 8 H25 V15"/>',
+              reversed: ['Diagonal, top right → bottom left', '<path d="M25 8 L7 26 M7 19 V26 H14"/>'] },
+  radial: { label: 'Centre → outside', tree: true,
+            arrow: '<circle cx="16" cy="19" r="2" fill="currentColor"/><path d="M12 19 H5 M8 16 L5 19 L8 22 M20 19 H27 M24 16 L27 19 L24 22"/>',
+            reversed: ['Outside → centre', '<circle cx="16" cy="19" r="2" fill="currentColor"/><path d="M5 19 H12 M9 16 L12 19 L9 22 M27 19 H20 M23 16 L20 19 L23 22"/>'] },
+  index: { label: 'Along the string', arrow: '<path d="M4 27 C12 27 22 24 22 20 S8 16 10 12 S20 7 26 5"/><circle cx="4" cy="27" r="1.8" fill="currentColor"/><circle cx="14" cy="25.4" r="1.8" fill="currentColor"/><circle cx="18" cy="17" r="1.8" fill="currentColor"/><circle cx="11" cy="11" r="1.8" fill="currentColor"/><circle cx="26" cy="5" r="1.8" fill="currentColor"/>',
+           reversed: ['Along the string, backwards', null] },
+  random: { label: 'Random', arrow: '<g fill="currentColor"><circle cx="8" cy="9" r="2"/><circle cx="21" cy="6" r="2"/><circle cx="14" cy="16" r="2"/><circle cx="25" cy="18" r="2"/><circle cx="7" cy="24" r="2"/><circle cx="19" cy="26" r="2"/></g>',
+            reversed: null },
 };
-const icon = (key) => `<svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${DIRECTIONS[key]?.[1] || ''}</svg>`;
+// The label and icon for direction `key`, run the other way if `reversed` (and that makes a difference).
+function directionLook(key, reversed) {
+  const d = DIRECTIONS[key];
+  if (!d) return { label: key, svg: key };
+  const [label, arrow] = reversed && d.reversed ? [d.reversed[0], d.reversed[1] || d.arrow] : [d.label, d.arrow];
+  const svg = `<svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${d.tree ? TREE : ''}${arrow}</svg>`;
+  return { label, svg };
+}
 
-function directionField(p, value, onChange) {
+// `reverse`, if given, is the bool param that turns the direction round: {spec, value, onChange}.
+function directionField(p, value, onChange, reverse = null) {
   const box = document.createElement('div'); box.className = 'dir'; box.title = p.help || '';
   const caption = document.createElement('div'); caption.className = 'caption';
   const name = document.createElement('span'); name.textContent = p.label;
   const chosen = document.createElement('em');
   caption.append(name, chosen);
   const icons = document.createElement('div'); icons.className = 'icons';
-  const pick = (v) => {
-    chosen.textContent = DIRECTIONS[v]?.[0] || v;
-    for (const b of icons.children) b.classList.toggle('on', b.dataset.value === v);
-  };
-  for (const o of p.options) {
+  let current = value, reversed = !!reverse?.value;
+  const options = p.options.map(o => {
     const b = document.createElement('button');
-    b.type = 'button'; b.dataset.value = o; b.title = DIRECTIONS[o]?.[0] || o;
-    b.innerHTML = DIRECTIONS[o] ? icon(o) : o;
-    b.onclick = () => { pick(o); onChange(o); };
-    icons.append(b);
+    b.type = 'button';
+    b.onclick = () => { current = o; show(); onChange(o); };
+    return [o, b];
+  });
+  icons.append(...options.map(([, b]) => b));
+  let toggle = null;
+  if (reverse) {
+    toggle = document.createElement('button');
+    toggle.type = 'button'; toggle.className = 'reverse'; toggle.textContent = '⇄';
+    toggle.onclick = () => { reversed = !reversed; show(); reverse.onChange(reversed); };
+    icons.append(toggle);
   }
-  pick(value);
+  function show() {
+    chosen.textContent = directionLook(current, reversed).label;
+    for (const [o, b] of options) {
+      const look = directionLook(o, reversed);
+      b.innerHTML = look.svg; b.title = look.label;
+      b.classList.toggle('on', o === current);
+    }
+    if (toggle) {
+      const reversible = !!DIRECTIONS[current]?.reversed;
+      toggle.classList.toggle('on', reversed && reversible);
+      toggle.disabled = !reversible;
+      toggle.title = reversible ? (reverse.spec.help || reverse.spec.label) : 'Runs the same either way';
+    }
+  }
+  show();
   box.append(caption, icons);
   return box;
 }
@@ -344,7 +397,11 @@ function field(p, value, onChange) {
   label.title = p.help || '';
   const span = document.createElement('span'); span.textContent = p.label;
   let input;
-  if (p.type === 'select') {
+  if (p.type === 'bool') {
+    input = document.createElement('input');
+    input.type = 'checkbox'; input.checked = !!value; input.style.flex = '0';
+    input.onchange = () => onChange(input.checked);
+  } else if (p.type === 'select') {
     input = document.createElement('select');
     for (const o of p.options) input.add(new Option(o, o, false, o === value));
     input.onchange = () => onChange(input.value);
@@ -372,8 +429,13 @@ function paramFields(s, changed) {
       el.style.display = applies ? '' : 'none';
     }
   };
-  const fields = eff.params.map(p => {
-    const el = field(p, s.params[p.name], v => { s.params[p.name] = v; showApplicable(); changed(); });
+  const set = (p) => v => { s.params[p.name] = v; showApplicable(); changed(); };
+  const fields = eff.params.filter(p => !p.reverses).map(p => {
+    // a param that reverses this one is drawn inside its field, as a toggle
+    const rev = eff.params.find(q => q.reverses === p.name);
+    const reverse = rev && { spec: rev, value: s.params[rev.name] ?? rev.default, onChange: set(rev) };
+    const el = p.widget === 'direction' ? directionField(p, s.params[p.name], set(p), reverse)
+                                        : field(p, s.params[p.name], set(p));
     if (p.when) conditional.push([p, el]);
     return el;
   });
@@ -697,13 +759,77 @@ async function renderPreview(scene, what) {
 
 async function uploadMovie() {
   if (!movie) return;
-  status('Uploading to device…');
-  const res = await api('/api/upload', { method: 'POST', body: {
-    movie_id: movie.id, name: $('movieName').value || 'scene', fps: Number($('fps').value),
+  const name = $('movieName').value || 'scene';
+  const send = (replace) => api('/api/upload', { method: 'POST', body: {
+    movie_id: movie.id, name, fps: Number($('fps').value), replace,
   }});
+  status('Uploading to device…');
+  let res;
+  try { res = await send(false); }
+  catch (e) {
+    if (!e.body?.can_replace) throw e;  // not a name clash, or one that can't be replaced
+    if (!confirm(`${e.message}. Replace it?`)) { status('Upload cancelled'); return; }
+    status('Replacing on the device…');
+    res = await send(true);
+  }
   const r = await res.json();
   showStreaming(false);  // the server stops streaming to upload
-  status(`Uploaded "${$('movieName').value}" (${r.frames} frames) and playing`, 'ok');
+  status(`Uploaded "${name}" (${r.frames} frames) and playing`, 'ok');
+  refreshMoviesQuietly();
+}
+
+// ---------- lists (saved scenes, movies on the lights) ----------
+function drawList(box, items, emptyText, row) {
+  if (!items.length) { box.textContent = emptyText; box.className = 'muted'; return; }
+  box.className = ''; box.replaceChildren(...items.map(row));
+}
+
+// A row: a name to click, then `info` text and a Delete button if `onDelete` is given.
+function listRow(name, onOpen, { title = '', info = '', onDelete = null, current = false } = {}) {
+  const row = document.createElement('div'); row.className = 'scene-item'; row.classList.toggle('current', current);
+  const a = document.createElement('a'); a.textContent = name; a.title = title; a.onclick = onOpen;
+  const actions = document.createElement('span'); actions.className = 'actions';
+  if (info) { const i = document.createElement('span'); i.className = 'muted'; i.textContent = info; actions.append(i); }
+  if (onDelete) {
+    const del = document.createElement('button'); del.className = 'small'; del.textContent = 'Delete';
+    del.onclick = onDelete; actions.append(del);
+  }
+  row.append(a, actions);
+  return row;
+}
+
+// ---------- movies on the lights ----------
+let lastMovies = null;  // the device's last answer, to redraw without asking again
+
+function drawMovies(r) {
+  lastMovies = r;
+  $('deleteAllMovies').disabled = !r.movies.length;
+  $('movieSpace').textContent = r.max_capacity ? `${r.available_frames} of ${r.max_capacity} frames free` : '';
+  drawList($('deviceMovies'), r.movies, 'No movies stored', m => {
+    const playing = r.mode === 'movie' && m.unique_id === r.current;
+    const path = `/api/device/movies/${encodeURIComponent(m.unique_id)}`;
+    return listRow((playing ? '▶ ' : '') + m.name, () => movieAction(`${path}/play`, 'POST', `Playing "${m.name}"`), {
+      current: playing, title: playing ? 'Playing now' : 'Play on the lights',
+      info: m.fps ? `${m.frames} frames · ${(m.frames / m.fps).toFixed(1)}s` : `${m.frames} frames`,
+      onDelete: m.deletable && (() => {
+        if (confirm(`Delete "${m.name}" from the lights?`)) movieAction(path, 'DELETE', `Deleted "${m.name}"`);
+      }),
+    });
+  });
+}
+
+async function refreshMovies() {
+  drawMovies(await (await api('/api/device/movies')).json());
+}
+// After something else changed the lights: no error if they can't be reached.
+const refreshMoviesQuietly = () => refreshMovies().catch(() => {});
+
+async function movieAction(path, method, done) {
+  try {
+    drawMovies(await (await api(path, { method })).json());
+    showStreaming(false);  // the server stops streaming to change what the lights show
+    status(done, 'ok');
+  } catch (e) { status(e.message, 'err'); }
 }
 
 // ---------- streaming ----------
@@ -743,17 +869,9 @@ async function checkStream() {
 // ---------- saved scenes ----------
 async function refreshScenes() {
   const list = await (await api('/api/scenes')).json();
-  const box = $('scenes');
-  if (!list.length) { box.textContent = 'None yet'; box.className = 'muted'; return; }
-  box.className = ''; box.innerHTML = '';
-  for (const s of list) {
-    const row = document.createElement('div'); row.className = 'scene-item';
-    const a = document.createElement('a'); a.textContent = s.name;
-    a.onclick = () => { loadScene(s); status(`Loaded "${s.name}"`, 'ok'); };
-    const del = document.createElement('button'); del.className = 'small'; del.textContent = 'Delete';
-    del.onclick = async () => { await api(`/api/scenes/${encodeURIComponent(s.name)}`, { method: 'DELETE' }); refreshScenes(); };
-    row.append(a, del); box.append(row);
-  }
+  drawList($('scenes'), list, 'None yet', s => listRow(s.name, () => { loadScene(s); status(`Loaded "${s.name}"`, 'ok'); }, {
+    onDelete: async () => { await api(`/api/scenes/${encodeURIComponent(s.name)}`, { method: 'DELETE' }); refreshScenes(); },
+  }));
 }
 
 // ---------- layout & front ----------
@@ -1071,6 +1189,7 @@ $('deviceList').onchange = async () => {
     await useDevice(dev);
     rememberDevice(dev);
     status(`Using ${dev.name}`, 'ok');
+    refreshMoviesQuietly();
   } catch (e) { status(e.message, 'err'); }
 };
 $('forgetDevice').onclick = () => {
@@ -1098,6 +1217,7 @@ $('discover').onclick = () => busy($('discover'), 'Searching…', async () => {
   try { name = (await (await api('/api/device/info')).json()).info.device_name || ''; } catch {}
   rememberDevice({ ...cfg, name });
   status(`Found ${name || 'a device'} at ${cfg.ip}`, 'ok');
+  refreshMoviesQuietly();
 });
 $('info').onclick = () => busy($('info'), '…', async () => {
   const r = await (await api('/api/device/info')).json();
@@ -1107,6 +1227,7 @@ $('off').onclick = () => busy($('off'), '…', async () => {
   await api('/api/device/mode/off', { method: 'POST' });
   showStreaming(false);
   status('Lights off', 'ok');
+  if (lastMovies) drawMovies({ ...lastMovies, mode: 'off' });  // nothing plays now
 });
 
 // On load: keep the server's device in the list, or set the server up with the last one used.
@@ -1132,6 +1253,11 @@ $('stream').onclick = async () => {
   try { await (streaming ? stopStream() : startStream()); }
   catch (e) { status(e.message, 'err'); }
   finally { $('stream').disabled = !movie; }
+};
+$('refreshMovies').onclick = () => busy($('refreshMovies'), '…', refreshMovies);
+$('deleteAllMovies').onclick = () => {
+  if (confirm('Delete every movie stored on the lights? This can\'t be undone.'))
+    movieAction('/api/device/movies', 'DELETE', 'Deleted every movie on the lights');
 };
 $('loadLayout').onclick = () => busy($('loadLayout'), 'Loading…', loadLayout);
 $('layoutSource').onchange = showTreeOpts;
@@ -1187,6 +1313,7 @@ $('lookAtFront').onclick = () => {
       if (!$('layers').children.length) addLayer();
       showCombine();
     }
+    if (cfg.ip) refreshMoviesQuietly();  // alongside the first render: the lights may be off
     await restoreLayout(l);
     restoring = false;
     if (restored && saved.previewing === 'design') await previewDesign();
