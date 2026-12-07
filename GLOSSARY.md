@@ -12,7 +12,7 @@ Domain terms used in this codebase. Code, docs and reviews use these names.
 
 **Effect** (`effects.py`): an animation, declared once with its parameter spec. A **strip effect** animates positions 0..n-1 along an order; a **spatial effect** works from the layout's 3D positions. Effects yield RGBW values; the effects module clamps them and maps them to LEDs.
 
-**Direction**: what the UI calls an order (or a plane effect's axis); drawn as icons.
+**Direction**: what the UI calls an order (or a plane effect's axis); drawn as icons. A strip effect can also be **reversed**, walking its order backwards (top to bottom, right to left, …).
 
 **Frame**: the colour of every LED at one instant: `(leds, 4)` RGBW.
 
