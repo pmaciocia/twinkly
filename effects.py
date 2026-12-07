@@ -259,6 +259,12 @@ def _smooth_bands(t, edge):
     return np.clip((s - 0.5) / max(edge, 0.01) + 0.5, 0, 1)
 
 
+def _squared_distances(points, others):
+    """(len(points), len(others)) squared distances, by |p|² + |o|² - 2 p·o."""
+    d2 = (points ** 2).sum(axis=1)[:, None] + (others ** 2).sum(axis=1)[None, :] - 2 * points @ others.T
+    return np.maximum(d2, 0, out=d2)  # rounding can dip just below 0
+
+
 SPEED_HELP = "Rounded a little so the effect loops without a jump."
 
 
@@ -539,8 +545,9 @@ def _rising_waves(rng, coords, count, scale, speed, frames):
     k[:, 1] = -np.abs(k[:, 1]) - scale / 2  # always travelling upwards
     shape = coords @ k.T + rng.uniform(0, 2 * np.pi, count)
     turns = 2 * np.pi * _whole_cycles(speed * rng.uniform(0.6, 1.4, count), frames)
-    norm = 1 / np.sqrt(count)
-    return lambda t: np.sin(shape + turns * t).sum(axis=1) * norm
+    # sin(a + b) = sin a cos b + cos a sin b: the per-LED trig is done once, here
+    sin_shape, cos_shape = np.sin(shape) / np.sqrt(count), np.cos(shape) / np.sqrt(count)
+    return lambda t: sin_shape @ np.cos(turns * t) + cos_shape @ np.sin(turns * t)
 
 
 @effect("fire", "Fire", "Flickering flames rise from the bottom of the tree, higher on some sides "
@@ -559,10 +566,9 @@ def fire(layout, rng, frames, *, height, speed, sparks):
     swell = _rising_waves(rng, c * [1, 0, 1], 3, 3, speed * 0.08, frames)
 
     # sparks: each rises from the flames and fades, a whole number of times per loop
-    across = c[:, [0, 2]]
-    span = np.ptp(c[:, 1]) or 1.0  # turns h (0..1) into the same units as across
-    up = h * span
-    starts = across[rng.integers(0, len(c), sparks)]
+    span = np.ptp(c[:, 1]) or 1.0  # turns h (0..1) into the same units as x and z
+    leds = np.column_stack([c[:, 0], c[:, 2], h * span])
+    starts = leds[rng.integers(0, len(c), sparks), :2]
     drift = rng.normal(0, 0.05, (sparks, 2))
     spark_offset = rng.uniform(0, 1, sparks)
     spark_cycles = _whole_cycles(speed * rng.uniform(0.04, 0.08, sparks), frames)
@@ -582,8 +588,8 @@ def fire(layout, rng, frames, *, height, speed, sparks):
             life = np.mod(spark_offset + spark_cycles * t, 1) / lit_for  # 0..1 while lit
             lit = life < 1
             y = height * 0.6 + life[lit] * 0.6  # from the flames' upper part, upwards (0..1 of the tree)
-            xz = starts[lit] + drift[lit] * life[lit, None]
-            d2 = ((across[:, None] - xz[None]) ** 2).sum(axis=2) + (up[:, None] - y[None] * span) ** 2
+            points = np.column_stack([starts[lit] + drift[lit] * life[lit, None], y * span])
+            d2 = _squared_distances(leds, points)
             glow = (np.exp(-d2 / radius ** 2) * (1 - life[lit]) ** 1.5).max(axis=1, initial=0)
             frame = np.maximum(frame, SPARK * glow[:, None])
         yield frame
@@ -615,6 +621,6 @@ def snow(layout, rng, frames, *, color, white, background, flakes, size, speed):
         flake[:, 1] = hi[1] - drop * np.mod(fall, 1)
         flake[:, [0, 2]] = (lanes[every, fall.astype(int) % falls]
                             + size / 2 * np.sin(2 * np.pi * sway * t + sway_phase))
-        dist = np.linalg.norm(c[:, None, :] - flake[None, :, :], axis=2)  # (leds, flakes)
-        level = np.clip(1 - dist / size, 0, 1).max(axis=1)[:, None]
+        nearest = np.sqrt(_squared_distances(c, flake).min(axis=1))  # only the nearest flake shows
+        level = np.clip(1 - nearest / size, 0, 1)[:, None]
         yield bg * (1 - level) + snow_colour * level
