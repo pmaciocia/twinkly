@@ -43,7 +43,8 @@ def test_every_effect_loops_without_a_jump(key, frames, monkeypatch):
     monkeypatch.setattr(effects, "_loop", lambda frames: np.arange(frames + 1) / frames)
     layout = Layout.tree(80, seed=2)
     params = validate_params(key, {})
-    params.pop("order", None)
+    for added in ("order", "reverse"):  # the frame contract's, applied by render_effect
+        params.pop(added, None)
     source = EFFECTS[key].run(len(layout) if EFFECTS[key].strip else layout, rng(3), frames, **params)
     played = [np.clip(np.asarray(f, dtype=float), 0, 255).copy() for f in source]
     assert len(played) == frames + 1
@@ -91,6 +92,9 @@ def test_strip_effects_are_mapped_through_the_order(scratch_effect):
     order = LAYOUT.order("y")
     movie = render_effect(LAYOUT, "ramp", {"order": "y"}, 1, rng())
     assert movie[0, order, 0].tolist() == list(range(len(LAYOUT)))
+
+    reversed_movie = render_effect(LAYOUT, "ramp", {"order": "y", "reverse": True}, 1, rng())
+    assert reversed_movie[0, order[::-1], 0].tolist() == list(range(len(LAYOUT)))
 
 
 def test_wrong_frame_shape_is_an_error(scratch_effect):
@@ -184,10 +188,10 @@ def test_comets_overlap_saturates_instead_of_wrapping(monkeypatch):
 
 def test_params_get_defaults_types_and_limits():
     params = validate_params("sweep", {"width": "999", "white": -4, "loops": 3})
-    assert params == {"order": "y", "width": 200, "color": "#ff0000", "white": 0, "speed": 1}
+    assert params == {"order": "y", "reverse": False, "width": 200, "color": "#ff0000", "white": 0, "speed": 1}
 
 
-@pytest.mark.parametrize("raw", [{"color": "red"}, {"order": "sideways"}, {"width": "wide"}])
+@pytest.mark.parametrize("raw", [{"color": "red"}, {"order": "sideways"}, {"width": "wide"}, {"reverse": "yes"}])
 def test_bad_params_are_rejected(raw):
     with pytest.raises(ValueError):
         validate_params("sweep", raw)

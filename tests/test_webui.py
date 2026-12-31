@@ -45,6 +45,29 @@ def test_preview_returns_rgb_bytes_and_upload_sends_that_movie(api, net):
     assert new_movie[3:] == (20, 12, 60)
 
 
+def test_movies_on_the_device_can_be_listed_replaced_played_and_deleted(api, net):
+    def upload(name, **extra):
+        movie_id = api.post("/api/preview", json=SCENE).headers["x-movie-id"]
+        return api.post("/api/upload", json={"movie_id": movie_id, "name": name, **extra})
+
+    upload("a"), upload("b")
+    taken = upload("b")
+    assert taken.status_code == 409 and taken.json()["can_replace"] is True
+    assert upload("b", replace=True).status_code == 200
+    assert upload("a").json()["can_replace"] is False
+
+    listed = api.get("/api/device/movies").json()
+    assert [m["name"] for m in listed["movies"]] == ["a", "b"]
+    a, b = (m["unique_id"] for m in listed["movies"])
+    assert listed["current"] == b
+
+    assert api.post(f"/api/device/movies/{a}/play").json()["current"] == a
+    assert api.delete(f"/api/device/movies/{a}").status_code == 502  # not the newest
+    after = api.delete(f"/api/device/movies/{b}").json()
+    assert [m["name"] for m in after["movies"]] == ["a"] and after["mode"] == "movie"
+    assert api.delete("/api/device/movies").json()["movies"] == []
+
+
 def test_upload_of_an_expired_preview_is_404(api):
     assert api.post("/api/upload", json={"movie_id": "gone"}).status_code == 404
 

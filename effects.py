@@ -8,8 +8,8 @@ next to its algorithm. To add one, write a generator and decorate it with
 This module owns the frame contract, so effects don't have to:
 
 - A *strip* effect (the default) gets `n`, the LED count, and yields (n, 4)
-  RGBW values for the LEDs in walk order. The module adds the "order"
-  parameter and maps each position back to its LED.
+  RGBW values for the LEDs in walk order. The module adds the "order" and
+  "reverse" parameters and maps each position back to its LED.
 - A *spatial* effect (`strip=False`) gets the Layout and yields (n, 4) RGBW
   values indexed by LED.
 - Values may be any numbers: they are clamped to 0..255 here. Effects may
@@ -50,7 +50,7 @@ EFFECTS: dict[str, Effect] = {}
 def effect(key, label, description, *params, strip=True, order_default="y"):
     """Register a generator function as an effect."""
     def register(fn):
-        spec = ((order_param(order_default),) if strip else ()) + params
+        spec = ((order_param(order_default), reverse_param()) if strip else ()) + params
         EFFECTS[key] = Effect(key, label, description, spec, fn, strip)
         return fn
     return register
@@ -63,9 +63,20 @@ def order_param(default="y"):
                            help="Which way the effect travels through the tree, as seen from its front.")
 
 
+def reverse_param():
+    """Walk the order backwards. The UI draws it as a toggle on the direction it `reverses`."""
+    return {**bool_param("reverse", "Reverse", False, "Run the other way: top → bottom, right → left, …"),
+            "reverses": "order"}
+
+
 def direction_param(name, label, options, default, help=None):
     """A select the UI draws as direction icons (one per order or axis)."""
     return {**select_param(name, label, options, default, help), "widget": "direction"}
+
+
+def bool_param(name, label, default, help=None):
+    spec = {"name": name, "label": label, "type": "bool", "default": default}
+    return {**spec, "help": help} if help else spec
 
 
 def int_param(name, label, default, lo, hi, help=None):
@@ -118,6 +129,8 @@ def validate_params(effect_key: str, raw: dict) -> dict:
             except (TypeError, ValueError):
                 raise ValueError(f"{spec['label']} must be a number") from None
             value = min(spec["max"], max(spec["min"], value))
+        elif kind == "bool" and not isinstance(value, bool):
+            raise ValueError(f"{spec['label']} must be on or off")
         elif kind == "select" and value not in spec["options"]:
             raise ValueError(f"{spec['label']} must be one of {', '.join(spec['options'])}")
         elif kind == "color" and not (isinstance(value, str) and _HEX_COLOUR.fullmatch(value)):
@@ -147,6 +160,8 @@ def render_effect(layout: Layout, effect_key: str, params: dict, frames: int,
     n = len(layout)
     if eff.strip:
         order = layout.order(params.pop("order"), rng)
+        if params.pop("reverse"):
+            order = order[::-1]
         source = eff.run(n, rng, frames, **params)
     else:
         order = None
@@ -242,6 +257,12 @@ def _smooth_bands(t, edge):
     `edge` 1 gives a sine-smooth blend, 0 hard-edged stripes."""
     s = (1 - np.cos(2 * np.pi * t)) / 2
     return np.clip((s - 0.5) / max(edge, 0.01) + 0.5, 0, 1)
+
+
+def _squared_distances(points, others):
+    """(len(points), len(others)) squared distances, by |p|² + |o|² - 2 p·o."""
+    d2 = (points ** 2).sum(axis=1)[:, None] + (others ** 2).sum(axis=1)[None, :] - 2 * points @ others.T
+    return np.maximum(d2, 0, out=d2)  # rounding can dip just below 0
 
 
 SPEED_HELP = "Rounded a little so the effect loops without a jump."
@@ -509,27 +530,69 @@ FIRE = np.array([(0, 0, 0, 0), (110, 0, 0, 0), (255, 30, 0, 0), (255, 110, 0, 0)
                  (255, 190, 20, 0), (255, 230, 90, 60)], dtype=float)
 
 
-@effect("fire", "Fire", "Flickering flames rise from the bottom of the tree.",
+SPARK = np.array((255, 170, 40, 30), dtype=float)
+
+
+def _whole_cycles(rates, frames):
+    """`cycles_per_loop` for each of `rates` (cycles a frame), as an array."""
+    return np.array([cycles_per_loop(r, 1, frames) for r in rates])
+
+
+def _rising_waves(rng, coords, count, scale, speed, frames):
+    """`count` waves of spatial frequency ~`scale`, all travelling upwards at about
+    `speed` cycles a frame. Returns wave(t): their sum at each LED, about -1..1."""
+    k = rng.normal(0, 1, (count, 3)) * scale
+    k[:, 1] = -np.abs(k[:, 1]) - scale / 2  # always travelling upwards
+    shape = coords @ k.T + rng.uniform(0, 2 * np.pi, count)
+    turns = 2 * np.pi * _whole_cycles(speed * rng.uniform(0.6, 1.4, count), frames)
+    # sin(a + b) = sin a cos b + cos a sin b: the per-LED trig is done once, here
+    sin_shape, cos_shape = np.sin(shape) / np.sqrt(count), np.cos(shape) / np.sqrt(count)
+    return lambda t: sin_shape @ np.cos(turns * t) + cos_shape @ np.sin(turns * t)
+
+
+@effect("fire", "Fire", "Flickering flames rise from the bottom of the tree, higher on some sides "
+        "than others, with sparks drifting up from them.",
         float_param("height", "Flame height", 0.8, 0.2, 2, 0.05),
-        float_param("speed", "Speed", 0.15, 0.02, 0.6, 0.01),
+        float_param("speed", "Speed", 0.06, 0.01, 0.6, 0.01, SPEED_HELP),
+        int_param("sparks", "Sparks", 10, 0, 40, "How many sparks are in the air at once, roughly."),
         strip=False)
-def fire(layout, rng, frames, *, height, speed):
+def fire(layout, rng, frames, *, height, speed, sparks):
     c = layout.normalised()
     h = layout.axis_position("y")
-    # a few rising waves in random directions make smooth, flowing flicker
-    waves = 7
-    k = rng.normal(0, 1, (waves, 3)) * 9
-    k[:, 1] = -np.abs(k[:, 1]) - 4  # always travelling upwards
-    phase = rng.uniform(0, 2 * np.pi, waves)
-    cycles = np.array([cycles_per_loop(r, 1, frames) for r in speed * rng.uniform(0.6, 1.4, waves)])
-    shape = c @ k.T + phase  # (leds, waves)
+    # big slow tongues of flame, with finer, faster flicker over them
+    tongues = _rising_waves(rng, c, 4, 4, speed * 0.5, frames)
+    flicker = _rising_waves(rng, c, 7, 10, speed, frames)
+    # the flames swell and die back slowly, unevenly around the tree
+    swell = _rising_waves(rng, c * [1, 0, 1], 3, 3, speed * 0.08, frames)
+
+    # sparks: each rises from the flames and fades, a whole number of times per loop
+    span = np.ptp(c[:, 1]) or 1.0  # turns h (0..1) into the same units as x and z
+    leds = np.column_stack([c[:, 0], c[:, 2], h * span])
+    starts = leds[rng.integers(0, len(c), sparks), :2]
+    drift = rng.normal(0, 0.05, (sparks, 2))
+    spark_offset = rng.uniform(0, 1, sparks)
+    spark_cycles = _whole_cycles(speed * rng.uniform(0.04, 0.08, sparks), frames)
+    lit_for = 0.5  # of each cycle; dark for the rest, so they come and go
+    radius = 0.06  # about one LED apart on a 250-LED tree, so a spark lights one or two
+
     for t in _loop(frames):
-        flicker = np.sin(shape + 2 * np.pi * cycles * t).sum(axis=1) / np.sqrt(waves)
-        heat = np.clip(1 - h / height + 0.35 * flicker, 0, 1) * (len(FIRE) - 1)
+        local_height = height * (1 + 0.3 * swell(t))
+        noise = 0.6 * tongues(t) + 0.3 * flicker(t)
+        heat = np.clip(1 - h / local_height + 0.4 * noise, 0, 1) * (len(FIRE) - 1)
         lo = heat.astype(int)
         hi = np.minimum(lo + 1, len(FIRE) - 1)
         blend = (heat - lo)[:, None]
-        yield FIRE[lo] * (1 - blend) + FIRE[hi] * blend
+        frame = FIRE[lo] * (1 - blend) + FIRE[hi] * blend
+
+        if sparks:
+            life = np.mod(spark_offset + spark_cycles * t, 1) / lit_for  # 0..1 while lit
+            lit = life < 1
+            y = height * 0.6 + life[lit] * 0.6  # from the flames' upper part, upwards (0..1 of the tree)
+            points = np.column_stack([starts[lit] + drift[lit] * life[lit, None], y * span])
+            d2 = _squared_distances(leds, points)
+            glow = (np.exp(-d2 / radius ** 2) * (1 - life[lit]) ** 1.5).max(axis=1, initial=0)
+            frame = np.maximum(frame, SPARK * glow[:, None])
+        yield frame
 
 
 @effect("snow", "Snowfall", "Snowflakes drift down through the tree.",
@@ -558,6 +621,6 @@ def snow(layout, rng, frames, *, color, white, background, flakes, size, speed):
         flake[:, 1] = hi[1] - drop * np.mod(fall, 1)
         flake[:, [0, 2]] = (lanes[every, fall.astype(int) % falls]
                             + size / 2 * np.sin(2 * np.pi * sway * t + sway_phase))
-        dist = np.linalg.norm(c[:, None, :] - flake[None, :, :], axis=2)  # (leds, flakes)
-        level = np.clip(1 - dist / size, 0, 1).max(axis=1)[:, None]
+        nearest = np.sqrt(_squared_distances(c, flake).min(axis=1))  # only the nearest flake shows
+        level = np.clip(1 - nearest / size, 0, 1)[:, None]
         yield bg * (1 - level) + snow_colour * level

@@ -1,10 +1,12 @@
 import json
 import time
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
+import requests
 
-from device import Device, DeviceError, DeviceNotConfigured, DeviceUnreachable
+from device import Device, DeviceError, DeviceNotConfigured, DeviceUnreachable, MovieExists
 from movie import DEVICE_FORMAT, Movie
 
 from fakes import FakeNetwork
@@ -24,10 +26,105 @@ def test_upload_stores_the_movie_and_plays_it():
     stored = device(net).upload(MOVIE, "twin")
 
     calls = [c[0] for c in net.clients[0].calls]
-    assert calls == ["set_mode", "set_movies_new", "set_movies_full", "get_movies", "set_movies_current", "set_mode"]
-    assert net.clients[0].calls[1] == ("set_movies_new", "twin", DEVICE_FORMAT, 5, 3, 200)
+    assert calls == ["get_movies", "set_mode", "set_movies_new", "set_movies_full", "get_movies",
+                     "set_movies_current", "set_mode"]
+    assert net.clients[0].calls[2] == ("set_movies_new", "twin", DEVICE_FORMAT, 5, 3, 200)
     assert net.clients[0].calls[-1] == ("set_mode", "movie")
     assert stored["name"] == "twin"
+
+
+def with_movies(*names):
+    """A device holding a movie for each of `names`, the last one playing."""
+    net = FakeNetwork()
+    dev = device(net)
+    ids = [dev.upload(MOVIE, n)["unique_id"] for n in names]
+    return dev, net.clients[0], ids
+
+
+def test_movies_lists_what_is_stored_and_what_is_playing():
+    dev, _, ids = with_movies("a", "b")
+    listed = dev.movies()
+    assert [m["name"] for m in listed["movies"]] == ["a", "b"]
+    assert listed["movies"][0] == {"unique_id": ids[0], "name": "a", "frames": 3, "fps": 200, "leds": 5,
+                                   "deletable": False}
+    assert listed["movies"][1]["deletable"]  # only the newest
+    assert listed["current"] == ids[1] and listed["mode"] == "movie"
+    assert (listed["available_frames"], listed["max_capacity"]) == (900, 1000)
+
+
+def test_play_movie_makes_it_current():
+    dev, client, ids = with_movies("a", "b")
+    listed = dev.play_movie(ids[0])
+    assert client.current == ids[0] and client.mode == "movie"
+    assert listed == dev.movies()
+
+
+def test_deleting_the_newest_movie_keeps_the_current_one_playing():
+    dev, client, ids = with_movies("a", "b", "c")
+    dev.play_movie(ids[0])
+    listed = dev.delete_movie(ids[2])
+    assert [m["name"] for m in client.movies] == ["a", "b"]
+    assert client.current == ids[0] and client.mode == "movie"
+    assert listed == dev.movies()
+
+
+def test_deleting_the_playing_movie_turns_the_lights_off():
+    dev, client, ids = with_movies("a", "b")
+    listed = dev.delete_movie(ids[1])
+    assert [m["name"] for m in client.movies] == ["a"] and client.mode == "off"
+    assert listed == dev.movies()
+
+
+def test_only_the_newest_movie_can_be_deleted():
+    dev, client, ids = with_movies("a", "b")
+    with pytest.raises(DeviceError, match='Only the newest movie can be deleted, and "a"'):
+        dev.delete_movie(ids[0])
+    assert [m["name"] for m in client.movies] == ["a", "b"] and client.mode == "movie"
+
+
+def test_deleting_a_movie_that_is_gone_is_an_error():
+    dev, _, _ = with_movies("a")
+    with pytest.raises(DeviceError, match="no longer on the device"):
+        dev.delete_movie("nope")
+
+
+def test_delete_all_movies_empties_the_device():
+    dev, client, _ = with_movies("a", "b")
+    dev.delete_all_movies()
+    assert client.movies == [] and client.mode == "off"
+
+
+def test_uploading_a_name_already_on_the_device_needs_replace():
+    dev, client, ids = with_movies("other", "Snow")
+    with pytest.raises(MovieExists, match='"Snow"') as e:
+        dev.upload(MOVIE, "snow")
+    assert e.value.can_replace
+    assert [m["name"] for m in client.movies] == ["other", "Snow"]
+
+    stored = dev.upload(MOVIE, "snow", replace=True)
+    assert [m["name"] for m in client.movies] == ["other", "snow"]
+    assert client.current == stored["unique_id"] and client.mode == "movie"
+
+
+def test_only_the_newest_movie_can_be_replaced():
+    dev, client, _ = with_movies("Snow", "other")
+    with pytest.raises(MovieExists, match="Only the newest") as e:
+        dev.upload(MOVIE, "snow", replace=True)
+    assert not e.value.can_replace
+    assert [m["name"] for m in client.movies] == ["Snow", "other"]
+
+
+def test_an_expired_login_is_made_again_next_time():
+    net = FakeNetwork()
+    dev = device(net)
+    dev.info()
+    def expired():
+        raise requests.HTTPError("401 Client Error", response=SimpleNamespace(status_code=401))
+    net.clients[0].get_device_info = expired
+    with pytest.raises(DeviceError, match="refused the login"):
+        dev.info()
+    dev.info()
+    assert len(net.clients) == 2
 
 
 def test_upload_reports_a_movie_the_device_dropped():
@@ -145,11 +242,15 @@ def test_starting_a_stream_replaces_the_one_playing():
 
 @pytest.mark.parametrize("action", [
     lambda d: d.upload(MOVIE),
+    lambda d: d.play_movie(d.movies()["movies"][0]["unique_id"]),
+    lambda d: d.delete_movie(d.movies()["movies"][-1]["unique_id"]),
+    lambda d: d.delete_all_movies(),
     lambda d: d.set_mode("off"),
     lambda d: d.configure("10.0.0.2", ""),
 ])
 def test_changing_what_the_lights_show_stops_the_stream(action):
     dev = device()
+    dev.upload(MOVIE, "kept")
     dev.start_stream(MOVIE)
     action(dev)
     assert dev.stream_status()["streaming"] is False

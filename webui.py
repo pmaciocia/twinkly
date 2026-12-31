@@ -18,7 +18,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from pydantic import BaseModel, Field
 
 from designs import Design
-from device import Device, DeviceError, DeviceNotConfigured, Mode
+from device import Device, DeviceError, Mode
 from effects import describe_effects
 from layout import GENERATED, Layout
 from scene import DEFAULT_FPS, DEFAULT_FRAMES, MAX_FPS, MAX_FRAMES, SavedScene, Scene, describe_blend_modes
@@ -52,6 +52,7 @@ class UploadRequest(BaseModel):
     movie_id: str
     name: str = Field("scene", min_length=1, max_length=32)
     fps: int | None = Field(None, ge=1, le=MAX_FPS)  # play at a different rate than it was rendered for
+    replace: bool = False  # replace a movie of the same name on the device
 
 
 def create_app(studio: Studio, device: Device) -> FastAPI:
@@ -65,8 +66,7 @@ def create_app(studio: Studio, device: Device) -> FastAPI:
 
     @app.exception_handler(DeviceError)
     def device_error(request: Request, e: DeviceError):
-        status = 409 if isinstance(e, DeviceNotConfigured) else 502
-        return JSONResponse({"detail": str(e)}, status_code=status)
+        return JSONResponse({"detail": str(e), **e.details()}, status_code=e.status)
 
     @app.exception_handler(RequestValidationError)
     def invalid_request(request: Request, e: RequestValidationError):
@@ -106,6 +106,23 @@ def create_app(studio: Studio, device: Device) -> FastAPI:
     def set_mode(mode: Mode):
         device.set_mode(mode)
         return {"mode": mode}
+
+    @app.get("/api/device/movies")
+    def device_movies():
+        return device.movies()
+
+    @app.delete("/api/device/movies")
+    def delete_all_movies():
+        return device.delete_all_movies()
+
+    @app.post("/api/device/movies/{unique_id}/play")
+    def play_movie(unique_id: str):
+        return device.play_movie(unique_id)
+
+    @app.delete("/api/device/movies/{unique_id}")
+    def delete_movie(unique_id: str):
+        """Only the newest movie can be deleted (the firmware keeps them as a stack)."""
+        return device.delete_movie(unique_id)
 
     @app.get("/api/layout")
     def get_layout():
@@ -149,7 +166,7 @@ def create_app(studio: Studio, device: Device) -> FastAPI:
             raise HTTPException(404, "Preview expired, render it again before uploading")
         if req.fps:
             movie = movie.with_fps(req.fps)
-        stored = device.upload(movie, req.name)
+        stored = device.upload(movie, req.name, replace=req.replace)
         return {"ok": True, "movie": stored, "frames": movie.frames, "leds": movie.leds}
 
     @app.get("/api/stream")

@@ -9,6 +9,11 @@ playing it on their own) or **stream** (sent frame by frame in realtime).
 `start_stream` streams in a background thread, looping until `stop_stream`;
 anything else that changes what the lights show stops it first.
 
+Uploaded movies are kept on the device in upload order and can be listed and
+played. The firmware deletes them like a stack: only the newest one, or all of
+them at once. They are named by their `unique_id`, since the device's numeric
+ids can change when movies are deleted.
+
 The xled client is injected (`connect`, `discover`), so tests can run against
 a fake client.
 """
@@ -23,9 +28,11 @@ from contextlib import contextmanager
 from io import BytesIO
 from pathlib import Path
 from typing import Literal, get_args
+from urllib.parse import urljoin
 
 import requests
 import xled
+from xled.response import ApplicationResponse
 
 from layout import Layout
 from movie import DEVICE_FORMAT, Movie
@@ -38,7 +45,11 @@ MODES = get_args(Mode)
 
 
 class DeviceError(Exception):
-    pass
+    """`status` is the HTTP status the web UI answers with; `details()` adds fields to its reply."""
+    status = 502
+
+    def details(self) -> dict:
+        return {}
 
 
 class DeviceUnreachable(DeviceError):
@@ -46,7 +57,27 @@ class DeviceUnreachable(DeviceError):
 
 
 class DeviceNotConfigured(DeviceError):
-    pass
+    status = 409
+
+
+class MovieExists(DeviceError):
+    """Uploading under a name a movie on the device already has, without asking to replace it.
+    `can_replace` says whether it could be: only the newest movie can."""
+    status = 409
+
+    def __init__(self, message: str, can_replace: bool):
+        super().__init__(message)
+        self.can_replace = can_replace
+
+    def details(self) -> dict:
+        return {"can_replace": self.can_replace}
+
+
+class _Client(xled.ControlInterface):
+    def delete_movie(self, movie_id: int):
+        """Delete one movie. Not in xled; firmware 2.11 deletes only the newest (412 otherwise).
+        Note DELETE /movies with an id in the body deletes them ALL."""
+        return ApplicationResponse(self.session.delete(urljoin(self.base_url, f"movies/{movie_id}")))
 
 
 def _xled_discover(timeout):
@@ -56,7 +87,7 @@ def _xled_discover(timeout):
 
 class Device:
     def __init__(self, config_file: Path | None = CONFIG_FILE, *,
-                 connect=xled.ControlInterface, discover=_xled_discover):
+                 connect=_Client, discover=_xled_discover):
         """`config_file` stores the address between runs; None keeps it in memory only."""
         self._config_file = config_file
         self._connect = connect
@@ -110,21 +141,88 @@ class Device:
             raise DeviceError("The device has no LED layout. Map the lights in the Twinkly app first.")
         return Layout.from_points(points)
 
-    def upload(self, movie: Movie, name: str = "scene") -> dict:
-        """Store `movie` on the device and start playing it."""
-        uid = str(uuid.uuid4()).upper()
+    def movies(self) -> dict:
+        """The movies stored on the device (oldest first, each marked `deletable` if it can
+        be deleted), which one is playing, and how much room is left."""
+        with self._errors():
+            client = self._session()
+            mode = client.get_mode().data.get("mode")
+            return _listing(client.get_movies().data, mode, _current(client, mode))
+
+    def play_movie(self, unique_id: str) -> dict:
+        """Play a movie stored on the device. Returns the new `movies()`."""
+        self.stop_stream()
+        with self._errors():
+            client = self._session()
+            data = client.get_movies().data
+            client.set_movies_current(_find(data["movies"], unique_id)["id"])
+            client.set_mode("movie")
+        return _listing(data, "movie", unique_id)
+
+    def delete_movie(self, unique_id: str) -> dict:
+        """Delete the newest movie on the device (the firmware can't delete older ones).
+        If it was playing, the lights go off; otherwise they go back to what they were
+        showing. Returns the new `movies()`."""
+        self.stop_stream()
+        with self._errors():
+            client = self._session()
+            movies = client.get_movies().data["movies"]
+            movie = _find(movies, unique_id)
+            _require_newest(movies, movie)  # before the lights go off
+            mode = client.get_mode().data.get("mode")
+            current = _current(client, mode)
+            client.set_mode("off")  # the device only deletes movies while none is playing
+            data = _delete_newest(client, movies, movie)
+            remaining = {m["unique_id"]: m["id"] for m in data["movies"]}
+            if mode == "movie" and current in remaining:
+                client.set_movies_current(remaining[current])
+                client.set_mode("movie")
+            elif mode == "playlist" and remaining:
+                client.set_mode("playlist")
+            else:
+                mode = "off"
+        return _listing(data, mode, current if mode == "movie" else None)
+
+    def delete_all_movies(self) -> dict:
+        """Delete every movie on the device (and its playlist), leaving the lights off.
+        Returns the new `movies()`."""
         self.stop_stream()
         with self._errors():
             client = self._session()
             client.set_mode("off")
+            client.delete_movies()
+            return _listing(client.get_movies().data, "off", None)
+
+    def upload(self, movie: Movie, name: str = "scene", replace: bool = False) -> dict:
+        """Store `movie` on the device and start playing it. If a movie with this name
+        (ignoring case) is already there, raise MovieExists; with `replace`, delete it
+        first, which works only if it's the newest."""
+        uid = str(uuid.uuid4()).upper()
+        self.stop_stream()
+        with self._errors():
+            client = self._session()
+            movies = client.get_movies().data["movies"]
+            same_name = next((m for m in reversed(movies) if _same_name(m["name"], name)), None)
+            if same_name is not None:
+                newest = same_name is movies[-1]
+                if not (replace and newest):
+                    message = f'A movie called "{same_name["name"]}" is already on the device'
+                    if not newest:
+                        message += (". Only the newest movie can be replaced, so upload under another "
+                                    "name, or delete the movies after it first.")
+                    raise MovieExists(message, can_replace=newest)
+            client.set_mode("off")
+            if same_name is not None:
+                _delete_newest(client, movies, same_name)
             client.set_movies_new(name, uid, DEVICE_FORMAT, movie.leds, movie.frames, movie.fps)
             client.set_movies_full(movie.device_bytes())
-            stored = next((m for m in client.get_movies().data["movies"] if m["unique_id"] == uid), None)
-            if stored is None:
-                raise DeviceError("The device didn't keep the uploaded movie (it may be out of memory)")
+            try:
+                stored = _find(client.get_movies().data["movies"], uid)
+            except DeviceError:
+                raise DeviceError("The device didn't keep the uploaded movie (it may be out of memory)") from None
             client.set_movies_current(stored["id"])
             client.set_mode("movie")
-        return stored
+        return _describe_movie(stored)
 
     def stream(self, movie: Movie):
         """Play `movie` once in realtime at its fps, then turn the lights off (also on Ctrl-C)."""
@@ -195,7 +293,63 @@ class Device:
                 "System Settings > Privacy & Security > Local Network."
             ) from e
         except OSError as e:  # other requests and xled errors
+            if getattr(getattr(e, "response", None), "status_code", None) == 401:
+                # xled has already tried logging in again; start a fresh session next time
+                self._client = None
+                raise DeviceError("The device refused the login (the Twinkly app may have taken over). "
+                                  "Try again.") from e
             raise DeviceError(f"Device error: {e}") from e
+
+
+def _describe_movie(m: dict) -> dict:
+    return {"unique_id": m["unique_id"], "name": m["name"],
+            "frames": m.get("frames_number"), "fps": m.get("fps"), "leds": m.get("leds_per_frame")}
+
+
+def _listing(data: dict, mode: str | None, current: str | None) -> dict:
+    """`Device.movies()` from a get_movies reply. Only the newest movie is `deletable`."""
+    movies = [_describe_movie(m) for m in data["movies"]]
+    for i, m in enumerate(movies):
+        m["deletable"] = i == len(movies) - 1
+    return {"movies": movies, "current": current, "mode": mode,
+            "available_frames": data.get("available_frames"), "max_capacity": data.get("max_capacity")}
+
+
+def _current(client, mode: str | None) -> str | None:
+    """The unique_id of the movie playing, if one is."""
+    return client.get_movies_current().data.get("unique_id") if mode == "movie" else None
+
+
+def _same_name(a: str, b: str) -> bool:
+    return a.strip().casefold() == b.strip().casefold()
+
+
+def _find(movies: list[dict], unique_id: str) -> dict:
+    movie = next((m for m in movies if m["unique_id"] == unique_id), None)
+    if movie is None:
+        raise DeviceError("That movie is no longer on the device")
+    return movie
+
+
+def _require_newest(movies: list[dict], movie: dict):
+    if movie is not movies[-1]:
+        raise DeviceError(f'Only the newest movie can be deleted, and "{movie["name"]}" isn\'t it. '
+                          "Delete the ones after it first, or delete them all.")
+
+
+def _delete_newest(client, movies: list[dict], movie: dict) -> dict:
+    """Delete `movie` from `movies` (the device's list), which must be the newest: the
+    firmware deletes movies like a stack. Checks that only it went, since the wrong
+    request wipes them all. Returns the get_movies reply after."""
+    _require_newest(movies, movie)
+    client.delete_movie(movie["id"])
+    data = client.get_movies().data
+    left = {m["unique_id"] for m in data["movies"]}
+    if movie["unique_id"] in left:
+        raise DeviceError(f'The device didn\'t delete "{movie["name"]}"')
+    if lost := {m["unique_id"] for m in movies[:-1]} - left:
+        raise DeviceError(f'The device deleted {len(lost)} other movie(s) as well as "{movie["name"]}"')
+    return data
 
 
 def _send(client, frames: list[bytes], fps: int, stop: threading.Event, loop: bool):
